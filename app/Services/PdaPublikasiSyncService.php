@@ -5,7 +5,10 @@ namespace App\Services;
 use App\Models\Dosen;
 use App\Models\JenisLuaran;
 use App\Models\Luaran;
+use App\Models\LuaranPenulis;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -300,14 +303,110 @@ class PdaPublikasiSyncService
                     ];
                 }
 
-                Luaran::create($data);
+                // Ensure PDA specific fields are added to the data array
+                $data['pda_id'] = $this->stringValue($this->firstValue($item, ['id']));
+                $data['judul_publikasi'] = $title;
+                $data['dosen_daftar'] = $this->stringValue($this->firstValue($item, ['dosen_daftar']));
+                $data['e_issn'] = $this->stringValue($this->firstValue($item, ['e_issn']));
+                $data['edisi'] = $this->stringValue($this->firstValue($item, ['edisi']));
+                $data['kuartil'] = $this->stringValue($this->firstValue($item, ['quartile', 'quartil']));
+                $data['penerbit'] = $this->stringValue($this->firstValue($item, ['penerbit']));
+                $data['keterangan'] = $this->stringValue($this->firstValue($item, ['keterangan']));
+                $data['pda_kategori'] = $this->stringValue($this->firstValue($item, ['id_kategori_capaian_luaran']));
+                $data['pda_metadata'] = json_encode($item['publikasi'] ?? $item);
+
+                // Idempotent upsert based on pda_id if available, otherwise fallback to unique title lookup
+                $luaran = null;
+                if (! empty($data['pda_id'])) {
+                    $luaran = Luaran::where('pda_id', $data['pda_id'])->first();
+                }
+                if (! $luaran) {
+                    // Fallback lookup based on title and kind to avoid collisions when pda_id is missing
+                    $luaran = Luaran::where(function ($q) use ($type, $title) {
+                        if ($type['kind'] === 'book') {
+                            $q->where('judul_buku', $title);
+                        } elseif ($type['kind'] === 'proceedings') {
+                            $q->where('nama_prosiding', $title);
+                        } else {
+                            $q->where('nama_jurnal', $title);
+                        }
+                    })->first();
+                }
+                if ($luaran) {
+                    $luaran->update($data);
+                    $result['already_exists']++;
+                } else {
+                    $luaran = Luaran::create($data);
+                    $result['created']++;
+                }
+
+                // Sync authors (penulis)
+                DB::table('luaran_penulis')->where('id_luaran', $luaran->id_luaran)->delete();
+                $authorIndex = 1;
+                    foreach ($this->authors($item) as $author) {
+                        // Determine if author is a local dosen and resolve id_dosen
+                        $isLocal = false;
+                        $resolvedIdDosen = null;
+
+                        if (!empty($author['id_sdm'])) {
+                            $matched = $this->cachedDosens->firstWhere('id_sdm', $author['id_sdm']);
+                            if ($matched) {
+                                $isLocal = true;
+                                $resolvedIdDosen = $matched->id_dosen;
+                            }
+                        }
+                        if (! $isLocal && !empty($author['nip'])) {
+                            $matched = $this->cachedDosens->firstWhere('nuptk', $author['nip']);
+                            if ($matched) {
+                                $isLocal = true;
+                                $resolvedIdDosen = $matched->id_dosen;
+                            }
+                        }
+                        if (! $isLocal && !empty($author['nidn'])) {
+                            $matched = $this->cachedDosens->firstWhere('nidn', $author['nidn']);
+                            if ($matched) {
+                                $isLocal = true;
+                                $resolvedIdDosen = $matched->id_dosen;
+                            }
+                        }
+                        // Fallback name matching (same as findDosen logic)
+                        if (! $isLocal && !empty($author['names'])) {
+                            foreach ($author['names'] as $name) {
+                                $name = trim($name);
+                                if ($name === '') {
+                                    continue;
+                                }
+                                $matched = $this->cachedDosens->first(function (Dosen $d) use ($name) {
+                                    return str_contains(mb_strtolower($d->nama_dosen), mb_strtolower($name));
+                                });
+                                if ($matched) {
+                                    $isLocal = true;
+                                    $resolvedIdDosen = $matched->id_dosen;
+                                    break;
+                                }
+                            }
+                        }
+
+                        LuaranPenulis::create([
+                            'id_luaran' => $luaran->id_luaran,
+                            'id_dosen' => $resolvedIdDosen,
+                            'id_penulis_pda' => $this->stringValue($author['id_penulis_pda'] ?? null),
+                            'id_sdm' => $this->stringValue($author['id_sdm'] ?? null),
+                            'nama' => $this->stringValue($author['nama'] ?? null),
+                            'urutan' => $authorIndex++,
+                            'afiliasi' => $this->stringValue($author['afiliasi'] ?? null),
+                            'peran' => $this->stringValue($author['peran'] ?? null),
+                            'jenis' => $this->stringValue($author['jenis'] ?? null),
+                            'corresponding_author' => $author['corresponding_author'] ?? false,
+                            'is_local_dosen' => $isLocal,
+                            'slug' => $this->stringValue($author['slug'] ?? null),
+                        ]);
+                    }
 
                 $this->cachedTitles[mb_strtolower(trim($title))] = true;
-                $result['created']++;
-
                 if ($onItem !== null) {
                     $onItem([
-                        'status' => 'created',
+                        'status' => $luaran->wasRecentlyCreated ? 'created' : 'exists',
                         'dosen' => $dosen,
                         'type' => $type,
                         'year' => $publicationYear,

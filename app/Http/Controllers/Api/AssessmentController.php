@@ -121,6 +121,7 @@ class AssessmentController extends Controller
                 );
 
                 $hasilList[] = $assessment;
+
                 continue;
             }
 
@@ -146,7 +147,7 @@ class AssessmentController extends Controller
             if ($skorCapaian < (float) $skorTarget) {
                 $status = 'Gap Terdeteksi';
                 $gap = round((float) $skorTarget - $skorCapaian, 2);
-                $rekomendasi = "Capaian {$skorCapaian} berada di bawah target {$skorTarget} (Defisit: {$gap}). Diperlukan penambahan kuantitas data {$bidang} sebesar minimal " . ceil($gap * 2) . " kegiatan.";
+                $rekomendasi = "Capaian {$skorCapaian} berada di bawah target {$skorTarget} (Defisit: {$gap}). Diperlukan penambahan kuantitas data {$bidang} sebesar minimal ".ceil($gap * 2).' kegiatan.';
                 $gapCount++;
             } else {
                 $status = 'Terpenuhi';
