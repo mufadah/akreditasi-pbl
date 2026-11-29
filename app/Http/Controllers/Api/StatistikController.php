@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Concerns\HasTridharmaResponse;
 use App\Models\Dosen;
 use App\Models\JabatanAkademik;
 use App\Models\Kegiatan;
@@ -12,14 +13,21 @@ use App\Models\Penelitian;
 use App\Models\Pkm;
 use App\Models\Publikasi;
 use App\Services\K1ApiService;
+use App\Services\TridharmaAkreditasiService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Validator;
 
 class StatistikController extends Controller
 {
+    use HasTridharmaResponse;
+
+    public function __construct(private readonly TridharmaAkreditasiService $akreditasiService)
+    {
+    }
     // Helper format response JSON standar
     private function respond(bool $success, int $code, string $message, mixed $data = null): JsonResponse
     {
@@ -68,139 +76,41 @@ class StatistikController extends Controller
         ]);
     }
 
-    // Rekapitulasi kuantitas kegiatan Tridharma (Kegiatan Penelitian & PkM, serta Luaran)
+    // Ringkasan Tridharma untuk API Akreditasi. Path lama /v1/tridharma/summary
+    // tetap didukung; alias /tridharma-summary mengikuti kontrak lampiran.
     public function tridharmaSummary(Request $request): JsonResponse
     {
-        $tahun = $request->query('tahun');
-
-        if ($tahun && ! is_numeric($tahun)) {
-            return $this->respond(false, 422, 'Parameter tahun harus berupa angka 4 digit.');
-        }
-
-        // 1. Query Kegiatan (Unified Penelitian & PkM)
-        $kegiatanQuery = Kegiatan::query();
-
-        if ($tahun) {
-            $kegiatanQuery->where(function ($q) use ($tahun) {
-                $q->where('tahun_kegiatan', $tahun)
-                    ->orWhere('tahun_pelaksanaan', $tahun)
-                    ->orWhere('tahun_usulan', $tahun);
-            });
-        }
-
-        $penelitianQuery = (clone $kegiatanQuery)->whereHas('jenisKegiatan', function ($q) {
-            $q->where('nama_jenis_kegiatan', 'Penelitian');
-        });
-
-        $pkmQuery = (clone $kegiatanQuery)->whereHas('jenisKegiatan', function ($q) {
-            $q->where('nama_jenis_kegiatan', 'PkM');
-        });
-
-        $totalPenelitian = (clone $penelitianQuery)->count();
-        $penelitianByStatus = (clone $penelitianQuery)
-            ->select('status_kegiatan', DB::raw('count(*) as total'))
-            ->groupBy('status_kegiatan')
-            ->pluck('total', 'status_kegiatan');
-
-        $totalPkm = (clone $pkmQuery)->count();
-        $pkmByStatus = (clone $pkmQuery)
-            ->select('status_kegiatan', DB::raw('count(*) as total'))
-            ->groupBy('status_kegiatan')
-            ->pluck('total', 'status_kegiatan');
-
-        // 2. Query Luaran Unified (Buku, Jurnal, Prosiding, HKI, Produk)
-        $luaranQuery = Luaran::query();
-
-        if ($tahun) {
-            $luaranQuery->where(function ($q) use ($tahun) {
-                $q->where('tahun_terbit', $tahun)
-                    ->orWhereYear('tanggal_terbit', $tahun)
-                    ->orWhereYear('tanggal_seminar', $tahun)
-                    ->orWhereYear('tanggal_pendaftaran_hki', $tahun)
-                    ->orWhereYear('tanggal_pembuatan', $tahun)
-                    ->orWhereYear('created_at', $tahun);
-            });
-        }
-
-        $totalLuaran = (clone $luaranQuery)->count();
-        $luaranByJenis = (clone $luaranQuery)
-            ->join('jenis_luaran', 'luaran.id_jenis_luaran', '=', 'jenis_luaran.id_jenis_luaran')
-            ->select('jenis_luaran.nama_jenis_luaran', DB::raw('count(luaran.id_luaran) as total'))
-            ->groupBy('jenis_luaran.nama_jenis_luaran')
-            ->pluck('total', 'nama_jenis_luaran');
-
-        // Fallback ke tabel lama jika tabel unifikasi belum di-backfill dan data lama ada
-        if ($totalPenelitian === 0 && $totalPkm === 0 && $totalLuaran === 0) {
-            $hasLegacy = \Illuminate\Support\Facades\Schema::hasTable('penelitian')
-                && \Illuminate\Support\Facades\Schema::hasTable('pkm')
-                && \Illuminate\Support\Facades\Schema::hasTable('publikasi');
-
-            if ($hasLegacy) {
-                $legacyPenelitian = Penelitian::when($tahun, fn ($q) => $q->where('tahun', $tahun));
-                $legacyPkm = Pkm::when($tahun, fn ($q) => $q->where('tahun', $tahun));
-                $legacyPublikasi = Publikasi::when($tahun, fn ($q) => $q->where('tahun', $tahun));
-
-                if ($legacyPenelitian->exists() || $legacyPkm->exists() || $legacyPublikasi->exists()) {
-                    $totalPenelitian = (clone $legacyPenelitian)->count();
-                    $penelitianByStatus = (clone $legacyPenelitian)->select('status', DB::raw('count(*) as total'))->groupBy('status')->pluck('total', 'status');
-                    $totalPkm = (clone $legacyPkm)->count();
-                    $pkmByStatus = (clone $legacyPkm)->select('status', DB::raw('count(*) as total'))->groupBy('status')->pluck('total', 'status');
-                    $totalLuaran = (clone $legacyPublikasi)->count();
+        $validator = Validator::make($request->all(), [
+            'id_prodi' => ['nullable', 'integer', 'min:1'],
+            'tahun' => ['nullable', 'integer', 'digits:4'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'is_simulation' => ['nullable', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), ['true', 'false', '1', '0'], true)) {
+                    $fail(' is_simulation harus true atau false.');
                 }
-            }
+            }],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'code' => 422,
+                'message' => 'Validasi gagal.',
+                'data' => $validator->errors(),
+            ], 422);
         }
 
-        $grandTotal = $totalPenelitian + $totalPkm + $totalLuaran;
-
-        return $this->respond(true, 200, 'Ringkasan kegiatan Tridharma berhasil dihitung.', [
-            'filter_tahun' => $tahun ? (int) $tahun : null,
-            'kegiatan' => [
-                'total' => $totalPenelitian + $totalPkm,
-                'penelitian' => [
-                    'total' => $totalPenelitian,
-                    'by_status' => [
-                        'berjalan' => $penelitianByStatus['Berjalan'] ?? 0,
-                        'selesai' => $penelitianByStatus['Selesai'] ?? 0,
-                        'usulan' => $penelitianByStatus['Usulan'] ?? 0,
-                        'lainnya' => $penelitianByStatus->except(['Berjalan', 'Selesai', 'Usulan'])->sum(),
-                    ],
-                ],
-                'pkm' => [
-                    'total' => $totalPkm,
-                    'by_status' => [
-                        'berjalan' => $pkmByStatus['Berjalan'] ?? 0,
-                        'selesai' => $pkmByStatus['Selesai'] ?? 0,
-                        'usulan' => $pkmByStatus['Usulan'] ?? 0,
-                        'lainnya' => $pkmByStatus->except(['Berjalan', 'Selesai', 'Usulan'])->sum(),
-                    ],
-                ],
-            ],
-            'luaran' => [
-                'total' => $totalLuaran,
-                'by_jenis' => $luaranByJenis,
-            ],
-            // Kompatibilitas respons lama
-            'penelitian' => [
-                'total' => $totalPenelitian,
-                'by_status' => [
-                    'berjalan' => $penelitianByStatus['Berjalan'] ?? 0,
-                    'selesai' => $penelitianByStatus['Selesai'] ?? 0,
-                    'lainnya' => $penelitianByStatus->except(['Berjalan', 'Selesai'])->sum(),
-                ],
-            ],
-            'pkm' => [
-                'total' => $totalPkm,
-                'by_status' => [
-                    'berjalan' => $pkmByStatus['Berjalan'] ?? 0,
-                    'selesai' => $pkmByStatus['Selesai'] ?? 0,
-                    'lainnya' => $pkmByStatus->except(['Berjalan', 'Selesai'])->sum(),
-                ],
-            ],
-            'publikasi' => [
-                'total' => $totalLuaran,
-            ],
-            'grand_total' => $grandTotal,
+        $summary = $this->akreditasiService->summary([
+            'id_prodi' => $request->filled('id_prodi') ? (int) $request->query('id_prodi') : null,
+            'tahun' => $request->filled('tahun') ? (int) $request->query('tahun') : null,
         ]);
+
+        return $this->respondWithMeta($request, [
+            'id_prodi' => $summary['filter']['id_prodi'],
+            'tahun' => $summary['filter']['tahun'],
+            'endpoint_alias' => '/api/tridharma-summary',
+        ], 'Ringkasan Tridharma berhasil dihitung.', $summary);
     }
 
     // Ambil daftar kerja sama yang masih aktif

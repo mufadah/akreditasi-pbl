@@ -21,6 +21,7 @@ class JenisHkiSeeder extends Seeder
             'Paten',
             'Merek',
             'Desain Industri',
+            'Produk Teknologi',
         ];
 
         foreach ($data as $nama) {

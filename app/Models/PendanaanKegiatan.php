@@ -18,6 +18,10 @@ class PendanaanKegiatan extends Model
         'tahun_pendanaan',
         'jenis_pendanaan',
         'keterangan',
+        'tingkat_dana',
+        'jenis_kegiatan',
+        'tahun',
+        'bukti_dokumen',
     ];
 
     /**
@@ -28,6 +32,7 @@ class PendanaanKegiatan extends Model
         return [
             'jumlah_dana' => 'decimal:2',
             'tahun_pendanaan' => 'integer',
+            'tahun' => 'integer',
         ];
     }
 

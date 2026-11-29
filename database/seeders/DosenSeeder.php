@@ -157,6 +157,11 @@ class DosenSeeder extends Seeder
             $keahlian = $item['keahlian'] ?? [];
             unset($item['keahlian']);
 
+            // Data contoh seeder dipetakan ke program studi TRK (id_prodi = 1).
+            if (Schema::hasColumn('dosen', 'id_prodi') && ! array_key_exists('id_prodi', $item)) {
+                $item['id_prodi'] = 1;
+            }
+
             $existing = Dosen::withTrashed()->where('nidn', $item['nidn'])->orWhere('email', $item['email'])->first();
             if ($existing) {
                 if ($existing->trashed()) {

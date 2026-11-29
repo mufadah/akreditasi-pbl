@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Concerns\HasTridharmaResponse;
 use App\Http\Controllers\Controller;
 use App\Models\AktivitasKerjaSama;
 use App\Models\KerjaSama;
@@ -14,6 +15,8 @@ use Illuminate\Validation\Rule;
 
 class KerjaSamaController extends Controller
 {
+    use HasTridharmaResponse;
+
     // Relasi yang selalu dimuat untuk mencegah N+1 query
     private array $relations = [
         'mitra',
@@ -128,14 +131,35 @@ class KerjaSamaController extends Controller
             'id_jenis_kerjasama' => ['nullable', 'integer', Rule::exists('jenis_kerja_sama', 'id_jenis_kerjasama')],
             'id_dosen' => ['nullable', 'integer', Rule::exists('dosen', 'id_dosen')->whereNull('deleted_at')],
             'judul_kerja_sama' => [...$req, 'string', 'max:255'],
-            'tingkat' => [...$req, 'string', 'max:100'],
+            'tingkat' => [...$req, 'string', 'max:100', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), config('tridharma.kerjasama.tingkat', []), true)) {
+                    $fail(' tingkat harus lokal, nasional, atau internasional.');
+                }
+            }],
+            'kategori_kerjasama' => ['nullable', 'string', 'max:50', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), config('tridharma.kerjasama.kategori', []), true)) {
+                    $fail(' kategori_kerjasama harus pendidikan, penelitian, atau pkm.');
+                }
+            }],
             'bentuk_kegiatan' => [...$req, 'string', 'max:255'],
             'tanggal_mulai' => [...$req, 'date'],
             'tanggal_selesai' => [...$req, 'date', 'after_or_equal:tanggal_mulai'],
-            'bukti_dokumen' => ['nullable', 'string', 'max:255'],
+            'tahun' => ['nullable', 'integer', 'digits:4'],
+            'id_prodi' => ['nullable', 'integer', 'min:1'],
+            'bukti_dokumen' => ['nullable', 'string', 'max:2048'],
             'nomor_dokumen' => ['nullable', 'string', 'max:255'],
             'jenis_dokumen' => ['nullable', 'string', 'max:100'],
-            'status' => ['nullable', 'string', 'max:50'],
+            'status' => ['nullable', 'string', 'max:50', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), config('tridharma.kerjasama.status', []), true)) {
+                    $fail(' status harus aktif, nonaktif, selesai, atau kedaluwarsa.');
+                }
+            }],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'is_simulation' => ['nullable', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), ['true', 'false', '1', '0'], true)) {
+                    $fail(' is_simulation harus true atau false.');
+                }
+            }],
         ];
     }
 
@@ -153,16 +177,34 @@ class KerjaSamaController extends Controller
             });
         }
 
+        // Filter program studi dan tahun (kontrak API Akreditasi)
+        if ($request->filled('id_prodi')) {
+            $query->where(function ($q) use ($request) {
+                $q->where('id_prodi', $request->query('id_prodi'))
+                    ->orWhereHas('dosen', fn ($d) => $d->where('dosen.id_prodi', $request->query('id_prodi')));
+            });
+        }
+
+        if ($request->filled('tahun')) {
+            $tahun = $request->query('tahun');
+            $query->where(function ($q) use ($tahun) {
+                $q->where('tahun', $tahun)
+                    ->orWhereYear('tanggal_mulai', $tahun)
+                    ->orWhereYear('tanggal_selesai', $tahun);
+            });
+        }
+
         // Filter berdasarkan mitra, tingkat, jenis kerja sama, dosen, dan status
-        foreach (['id_mitra', 'tingkat', 'id_jenis_kerjasama', 'id_dosen', 'status'] as $filter) {
+        foreach (['id_mitra', 'tingkat', 'id_jenis_kerjasama', 'id_dosen', 'status', 'kategori_kerjasama'] as $filter) {
             if ($request->filled($filter)) {
                 $query->where($filter, $request->query($filter));
             }
         }
 
-        $kerjaSama = $query->latest()->paginate($request->integer('per_page', 10));
+        $perPage = min(max($request->integer('per_page', 10), 1), 100);
+        $kerjaSama = $query->latest()->paginate($perPage);
 
-        return $this->respond(true, 200, 'Data kerja sama berhasil diambil.', $kerjaSama);
+        return $this->respondPaginated($request, $kerjaSama, 'Data kerja sama berhasil diambil.');
     }
 
     // Tambah data kerja sama baru
