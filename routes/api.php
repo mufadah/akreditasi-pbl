@@ -149,6 +149,7 @@ Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,DOSEN,ASESOR'])->
     Route::prefix('v1')->group(function () {
         Route::get('/dosen/statistik', [StatistikController::class, 'dosenStatistik']);
         Route::get('/tridharma/summary', [StatistikController::class, 'tridharmaSummary']);
+        Route::get('/tridharma-summary', [StatistikController::class, 'tridharmaSummary']);
         Route::get('/kerjasama/aktif', [StatistikController::class, 'kerjasamaAktif']);
         // Rute Dashboard & 4 Tab Analitik
         // Route::get('/dashboard', [StatistikController::class, 'dashboard']);

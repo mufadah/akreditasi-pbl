@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Exports\KegiatanExport;
+use App\Http\Concerns\HandlesTridharmaQueries;
 use App\Http\Concerns\HasTridharmaResponse;
 use App\Http\Controllers\Controller;
 use App\Models\Kegiatan;
+use App\Support\TridharmaData;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,6 +20,7 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class KegiatanController extends Controller
 {
+    use HandlesTridharmaQueries;
     use HasTridharmaResponse;
 
     /**
@@ -34,14 +37,20 @@ class KegiatanController extends Controller
     /**
      * Helper format response JSON standar.
      */
-    private function respond(bool $success, int $code, string $message, mixed $data = null): JsonResponse
+    private function respond(bool $success, int $code, string $message, mixed $data = null, ?array $meta = null): JsonResponse
     {
-        return response()->json([
+        $payload = [
             'success' => $success,
             'code' => $code,
             'message' => $message,
             'data' => $data,
-        ], $code);
+        ];
+
+        if ($meta !== null) {
+            $payload['meta'] = $meta;
+        }
+
+        return response()->json($payload, $code);
     }
 
     /**
@@ -124,47 +133,24 @@ class KegiatanController extends Controller
     }
 
     /**
-     * Isi field kanonik pendanaan dari field legacy atau dari induk kegiatan.
-     *
-     * @param array<int, array<string, mixed>> $items
-     * @return array<int, array<string, mixed>>
-     */
-    private function normalizePendanaan(array $items, Kegiatan $kegiatan): array
-    {
-        $tahunInduk = $kegiatan->tahun_kegiatan
-            ?? $kegiatan->tahun_pelaksanaan
-            ?? $kegiatan->tahun_usulan
-            ?? null;
-        $jenisInduk = $kegiatan->jenisKegiatan?->nama_jenis_kegiatan ?? null;
-
-        return array_map(function (array $item) use ($tahunInduk, $jenisInduk) {
-            $tahun = $item['tahun'] ?? $item['tahun_pendanaan'] ?? $tahunInduk;
-            $jenis = $item['jenis_kegiatan'] ?? $item['jenis_pendanaan'] ?? $jenisInduk;
-
-            if ($tahun !== null) {
-                $item['tahun'] = (int) $tahun;
-                $item['tahun_pendanaan'] = (int) $tahun;
-            }
-            if ($jenis !== null) {
-                $item['jenis_kegiatan'] = $jenis;
-                $item['jenis_pendanaan'] = $jenis;
-            }
-
-            return $item;
-        }, $items);
-    }
-
-    /**
      * Ambil daftar kegiatan dengan filter pencarian dan paginasi.
      */
     public function index(Request $request): JsonResponse
     {
         $query = $this->filteredQuery($request)->with($this->relations);
 
-        $perPage = min(max($request->integer('per_page', 10), 1), 100);
-        $kegiatan = $query->latest()->paginate($perPage);
+        $kegiatan = $this->transformPaginator(
+            $this->paginateForApi($query->latest(), $request),
+            fn (Kegiatan $item) => TridharmaData::presentKegiatan($item),
+        );
 
-        return $this->respondPaginated($request, $kegiatan, 'Data kegiatan berhasil diambil.');
+        return $this->respond(
+            true,
+            200,
+            'Data kegiatan berhasil diambil.',
+            $kegiatan,
+            $this->metaForPagination($kegiatan, $request),
+        );
     }
 
     /**
@@ -212,13 +198,11 @@ class KegiatanController extends Controller
         }
 
         // Filter program studi melalui dosen anggota (kontrak API Akreditasi)
-        if ($request->filled('id_prodi')) {
-            $query->whereHas('anggota.dosen', fn ($q) => $q->where('dosen.id_prodi', $request->query('id_prodi')));
-        }
+        $this->applyProdiFilter($query, $request, 'anggota.dosen');
 
         // Filter tahun tunggal yang mencakup tahun usulan/kegiatan/pelaksanaan
         if ($request->filled('tahun')) {
-            $tahun = $request->query('tahun');
+            $tahun = (int) $request->query('tahun');
             $query->where(function ($q) use ($tahun) {
                 $q->where('tahun_usulan', $tahun)
                     ->orWhere('tahun_kegiatan', $tahun)
@@ -234,6 +218,42 @@ class KegiatanController extends Controller
         }
 
         return $query;
+    }
+
+    /**
+     * Normalisasi payload pendanaan agar field integrasi Akreditasi terisi.
+     *
+     * @param array<int, array<string, mixed>> $items
+     * @return array<int, array<string, mixed>>
+     */
+    private function normalizePendanaan(array $items, Kegiatan $kegiatan): array
+    {
+        $namaJenisKegiatan = $kegiatan->jenisKegiatan?->nama_jenis_kegiatan;
+        $tahunInduk = $kegiatan->tahun_kegiatan
+            ?: $kegiatan->tahun_pelaksanaan
+            ?: $kegiatan->tahun_usulan
+            ?: now()->year;
+
+        return array_map(function (array $item) use ($namaJenisKegiatan, $tahunInduk) {
+            $tahun = $item['tahun'] ?? $item['tahun_pendanaan'] ?? $tahunInduk;
+            $item['tahun'] = (int) $tahun;
+            $item['tahun_pendanaan'] = (int) $tahun;
+
+            $item['tingkat_dana'] = TridharmaData::normalizeTingkatDana(
+                $item['tingkat_dana'] ?? $item['jenis_pendanaan'] ?? null,
+            );
+
+            $jenisLegacy = mb_strtolower(trim((string) ($item['jenis_pendanaan'] ?? '')));
+            $item['jenis_kegiatan'] = $item['jenis_kegiatan'] ?? null;
+
+            if (empty($item['jenis_kegiatan'])) {
+                $item['jenis_kegiatan'] = in_array($jenisLegacy, ['penelitian', 'pkm', 'pengabdian'], true)
+                    ? $item['jenis_pendanaan']
+                    : $namaJenisKegiatan;
+            }
+
+            return $item;
+        }, $items);
     }
 
     /**
@@ -254,6 +274,7 @@ class KegiatanController extends Controller
                 $kegiatan = Kegiatan::create(
                     collect($validated)->except(['anggota', 'pendanaan'])->toArray()
                 );
+                $kegiatan->load('jenisKegiatan');
 
                 if (! empty($validated['anggota'])) {
                     // Normalisasi jenis_anggota ke lowercase
@@ -269,9 +290,8 @@ class KegiatanController extends Controller
                 }
 
                 if (! empty($validated['pendanaan'])) {
-                    $kegiatan->load('jenisKegiatan');
                     $kegiatan->pendanaanKegiatan()->createMany(
-                        $this->normalizePendanaan($validated['pendanaan'], $kegiatan)
+                        $this->normalizePendanaan($validated['pendanaan'], $kegiatan),
                     );
                 }
 
@@ -281,7 +301,7 @@ class KegiatanController extends Controller
             return $this->respond(false, 500, 'Gagal menyimpan data kegiatan: '.$e->getMessage());
         }
 
-        return $this->respond(true, 201, 'Data kegiatan berhasil ditambahkan.', $kegiatan->load($this->relations));
+        return $this->respond(true, 201, 'Data kegiatan berhasil ditambahkan.', TridharmaData::presentKegiatan($kegiatan->load($this->relations)));
     }
 
     /**
@@ -295,7 +315,7 @@ class KegiatanController extends Controller
             return $this->respond(false, 404, 'Data kegiatan tidak ditemukan.');
         }
 
-        return $this->respond(true, 200, 'Detail kegiatan berhasil diambil.', $kegiatan);
+        return $this->respond(true, 200, 'Detail kegiatan berhasil diambil.', TridharmaData::presentKegiatan($kegiatan));
     }
 
     /**
@@ -322,6 +342,7 @@ class KegiatanController extends Controller
                 $kegiatan->update(
                     collect($validated)->except(['anggota', 'pendanaan'])->toArray()
                 );
+                $kegiatan->load('jenisKegiatan');
 
                 if (array_key_exists('anggota', $validated)) {
                     $kegiatan->anggotaKegiatan()->delete();
@@ -341,9 +362,8 @@ class KegiatanController extends Controller
                 if (array_key_exists('pendanaan', $validated)) {
                     $kegiatan->pendanaanKegiatan()->delete();
                     if (! empty($validated['pendanaan'])) {
-                        $kegiatan->load('jenisKegiatan');
                         $kegiatan->pendanaanKegiatan()->createMany(
-                            $this->normalizePendanaan($validated['pendanaan'], $kegiatan)
+                            $this->normalizePendanaan($validated['pendanaan'], $kegiatan),
                         );
                     }
                 }
@@ -352,7 +372,7 @@ class KegiatanController extends Controller
             return $this->respond(false, 500, 'Gagal memperbarui data kegiatan: '.$e->getMessage());
         }
 
-        return $this->respond(true, 200, 'Data kegiatan berhasil diperbarui.', $kegiatan->fresh($this->relations));
+        return $this->respond(true, 200, 'Data kegiatan berhasil diperbarui.', TridharmaData::presentKegiatan($kegiatan->fresh($this->relations)));
     }
 
     /**

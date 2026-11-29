@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Exports\LuaranExport;
+use App\Http\Concerns\HandlesTridharmaQueries;
 use App\Http\Concerns\HasTridharmaResponse;
 use App\Http\Controllers\Controller;
 use App\Models\JenisLuaran;
 use App\Models\Luaran;
+use App\Support\TridharmaData;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,6 +20,7 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class LuaranController extends Controller
 {
+    use HandlesTridharmaQueries;
     use HasTridharmaResponse;
 
     /**
@@ -41,17 +44,20 @@ class LuaranController extends Controller
     /**
      * Helper format response JSON standar.
      */
-    private function respond(bool $success, int $code, string $message, mixed $data = null): JsonResponse
+    private function respond(bool $success, int $code, string $message, mixed $data = null, ?array $meta = null): JsonResponse
     {
-        return response()->json(
-            [
-                'success' => $success,
-                'code' => $code,
-                'message' => $message,
-                'data' => $data,
-            ],
-            $code,
-        );
+        $payload = [
+            'success' => $success,
+            'code' => $code,
+            'message' => $message,
+            'data' => $data,
+        ];
+
+        if ($meta !== null) {
+            $payload['meta'] = $meta;
+        }
+
+        return response()->json($payload, $code);
     }
 
     /**
@@ -187,13 +193,19 @@ class LuaranController extends Controller
             return $error;
         }
 
-        $perPage = min(max($request->integer('per_page', 10), 1), 100);
-        $luaran = $this->filteredQuery($request)
-            ->with($this->relations)
-            ->latest()
-            ->paginate($perPage);
+        $query = $this->filteredQuery($request)->with($this->relations)->latest();
+        $luaran = $this->transformPaginator(
+            $this->paginateForApi($query, $request),
+            fn (Luaran $item) => TridharmaData::presentLuaran($item),
+        );
 
-        return $this->respondPaginated($request, $luaran, 'Data luaran berhasil diambil.');
+        return $this->respond(
+            true,
+            200,
+            'Data luaran berhasil diambil.',
+            $luaran,
+            $this->metaForPagination($luaran, $request),
+        );
     }
 
     /**
@@ -273,17 +285,15 @@ class LuaranController extends Controller
             });
         }
 
-        // Filter program studi melalui dosen pemilik luaran
-        if ($request->filled('id_prodi')) {
-            $query->whereHas('dosen', fn ($q) => $q->where('dosen.id_prodi', $request->query('id_prodi')));
-        }
-
         // Filter spesifik berdasarkan relasi dan tahun
         foreach (['id_jenis_luaran', 'id_kegiatan', 'id_dosen', 'tahun_terbit'] as $filter) {
             if ($request->filled($filter)) {
                 $query->where($filter, $request->query($filter));
             }
         }
+
+        // Filter program studi melalui dosen pemilik luaran
+        $this->applyProdiFilter($query, $request, 'dosen');
 
         // Batasi luaran ke kegiatan Penelitian atau PKM saat diminta client.
         if ($request->filled('jenis')) {
@@ -337,7 +347,7 @@ class LuaranController extends Controller
             return $this->respond(false, 500, 'Gagal menyimpan data luaran: ' . $e->getMessage());
         }
 
-        return $this->respond(true, 201, 'Data luaran berhasil ditambahkan.', $luaran->load($this->relations));
+        return $this->respond(true, 201, 'Data luaran berhasil ditambahkan.', TridharmaData::presentLuaran($luaran->load($this->relations)));
     }
 
     /**
@@ -351,7 +361,7 @@ class LuaranController extends Controller
             return $this->respond(false, 404, 'Data luaran tidak ditemukan.');
         }
 
-        return $this->respond(true, 200, 'Detail luaran berhasil diambil.', $luaran);
+        return $this->respond(true, 200, 'Detail luaran berhasil diambil.', TridharmaData::presentLuaran($luaran));
     }
 
     /**
@@ -381,7 +391,7 @@ class LuaranController extends Controller
             return $this->respond(false, 500, 'Gagal memperbarui data luaran: ' . $e->getMessage());
         }
 
-        return $this->respond(true, 200, 'Data luaran berhasil diperbarui.', $luaran->fresh($this->relations));
+        return $this->respond(true, 200, 'Data luaran berhasil diperbarui.', TridharmaData::presentLuaran($luaran->fresh($this->relations)));
     }
 
     /**

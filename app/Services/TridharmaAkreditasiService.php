@@ -20,7 +20,7 @@ use Illuminate\Support\Collection;
  */
 class TridharmaAkreditasiService
 {
-    /** @param array{id_prodi?: int|null, tahun?: int|null} $filters */
+    /** @param array{id_prodi?: int|string|null, tahun?: int|null} $filters */
     public function summary(array $filters): array
     {
         $idProdi = $filters['id_prodi'] ?? null;
@@ -57,12 +57,12 @@ class TridharmaAkreditasiService
     }
 
     /** @return array<string, mixed> */
-    private function dosen(?int $idProdi, ?int $tahun): array
+    private function dosen(int|string|null $idProdi, ?int $tahun): array
     {
         $query = Dosen::query();
 
         if ($idProdi !== null) {
-            $query->where('id_prodi', $idProdi);
+            $this->whereProdiDosen($query, $idProdi);
         }
 
         if ($tahun !== null) {
@@ -92,7 +92,7 @@ class TridharmaAkreditasiService
     }
 
     /** @return array<string, mixed> */
-    private function kegiatan(?int $idProdi, ?int $tahun): array
+    private function kegiatan(int|string|null $idProdi, ?int $tahun): array
     {
         $query = Kegiatan::query()->with('jenisKegiatan');
 
@@ -101,7 +101,7 @@ class TridharmaAkreditasiService
         }
 
         if ($idProdi !== null) {
-            $query->whereHas('anggota.dosen', fn (Builder $q) => $q->where('dosen.id_prodi', $idProdi));
+            $query->whereHas('anggota.dosen', fn (Builder $q) => $this->whereProdiDosen($q, $idProdi));
         }
 
         $penelitian = (clone $query)->where(function (Builder $q) {
@@ -169,12 +169,12 @@ class TridharmaAkreditasiService
     }
 
     /** @return array<string, mixed> */
-    private function pendanaan(?int $idProdi, ?int $tahun): array
+    private function pendanaan(int|string|null $idProdi, ?int $tahun): array
     {
         $query = PendanaanKegiatan::query()->whereHas('kegiatan');
 
         if ($idProdi !== null) {
-            $query->whereHas('kegiatan.anggota.dosen', fn (Builder $q) => $q->where('dosen.id_prodi', $idProdi));
+            $query->whereHas('kegiatan.anggota.dosen', fn (Builder $q) => $this->whereProdiDosen($q, $idProdi));
         }
 
         if ($tahun !== null) {
@@ -212,12 +212,12 @@ class TridharmaAkreditasiService
     }
 
     /** @return array<string, mixed> */
-    private function luaran(?int $idProdi, ?int $tahun): array
+    private function luaran(int|string|null $idProdi, ?int $tahun): array
     {
         $query = Luaran::query()->with('jenisLuaran');
 
         if ($idProdi !== null) {
-            $query->whereHas('dosen', fn (Builder $q) => $q->where('dosen.id_prodi', $idProdi));
+            $query->whereHas('dosen', fn (Builder $q) => $this->whereProdiDosen($q, $idProdi));
         }
 
         if ($tahun !== null) {
@@ -262,7 +262,7 @@ class TridharmaAkreditasiService
      * @param Collection<int, Luaran> $luaranRecords
      * @return array<string, mixed>
      */
-    private function hki(?int $idProdi, ?int $tahun, Collection $luaranRecords): array
+    private function hki(int|string|null $idProdi, ?int $tahun, Collection $luaranRecords): array
     {
         $jenis = $this->zeroKeys(config('tridharma.hki.kategori', []));
         $status = $this->zeroKeys(config('tridharma.hki.status', []));
@@ -300,7 +300,7 @@ class TridharmaAkreditasiService
         // Fallback untuk instalasi yang belum memakai tabel luaran terpadu.
         $query = Hki::query()->with('jenisHki');
         if ($idProdi !== null) {
-            $query->whereHas('dosen', fn (Builder $q) => $q->where('dosen.id_prodi', $idProdi));
+            $query->whereHas('dosen', fn (Builder $q) => $this->whereProdiDosen($q, $idProdi));
         }
         if ($tahun !== null) {
             $query->where('tahun', $tahun);
@@ -350,14 +350,14 @@ class TridharmaAkreditasiService
     }
 
     /** @return array<string, mixed> */
-    private function kerjaSama(?int $idProdi, ?int $tahun): array
+    private function kerjaSama(int|string|null $idProdi, ?int $tahun): array
     {
         $query = KerjaSama::query();
 
         if ($idProdi !== null) {
             $query->where(function (Builder $q) use ($idProdi) {
                 $q->where('id_prodi', $idProdi)
-                    ->orWhereHas('dosen', fn (Builder $d) => $d->where('dosen.id_prodi', $idProdi));
+                    ->orWhereHas('dosen', fn (Builder $d) => $this->whereProdiDosen($d, $idProdi));
             });
         }
 
@@ -407,6 +407,18 @@ class TridharmaAkreditasiService
             'by_kategori' => $kategori,
             'by_tingkat' => $tingkat,
         ];
+    }
+
+    /**
+     * Filter program studi pada tabel dosen: kolom id_prodi kanonik atau teks
+     * prodi lama bila backfill belum dilakukan.
+     */
+    private function whereProdiDosen(Builder $query, int|string $idProdi): void
+    {
+        $query->where(function (Builder $q) use ($idProdi) {
+            $q->where('id_prodi', $idProdi)
+                ->orWhere('prodi', 'like', '%'.$idProdi.'%');
+        });
     }
 
     private function filterTahunKegiatan(Builder $query, int $tahun): void

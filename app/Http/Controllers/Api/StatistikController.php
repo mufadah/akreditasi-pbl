@@ -2,41 +2,54 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Concerns\HandlesTridharmaQueries;
 use App\Http\Controllers\Controller;
 use App\Http\Concerns\HasTridharmaResponse;
+use App\Models\AnggotaKegiatan;
 use App\Models\Dosen;
 use App\Models\JabatanAkademik;
 use App\Models\Kegiatan;
 use App\Models\KerjaSama;
 use App\Models\Luaran;
+use App\Models\PendanaanKegiatan;
 use App\Models\Penelitian;
 use App\Models\Pkm;
 use App\Models\Publikasi;
 use App\Services\K1ApiService;
 use App\Services\TridharmaAkreditasiService;
+use App\Support\TridharmaData;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 class StatistikController extends Controller
 {
+    use HandlesTridharmaQueries;
     use HasTridharmaResponse;
 
     public function __construct(private readonly TridharmaAkreditasiService $akreditasiService)
     {
     }
+
     // Helper format response JSON standar
-    private function respond(bool $success, int $code, string $message, mixed $data = null): JsonResponse
+    private function respond(bool $success, int $code, string $message, mixed $data = null, ?array $meta = null): JsonResponse
     {
-        return response()->json([
+        $payload = [
             'success' => $success,
             'code' => $code,
             'message' => $message,
             'data' => $data,
-        ], $code);
+        ];
+
+        if ($meta !== null) {
+            $payload['meta'] = $meta;
+        }
+
+        return response()->json($payload, $code);
     }
 
     // Statistik demografi, status, jabatan, dan jenjang pendidikan dosen
@@ -81,7 +94,7 @@ class StatistikController extends Controller
     public function tridharmaSummary(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
-            'id_prodi' => ['nullable', 'integer', 'min:1'],
+            'id_prodi' => ['nullable', 'string', 'max:100'],
             'tahun' => ['nullable', 'integer', 'digits:4'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
@@ -101,17 +114,335 @@ class StatistikController extends Controller
             ], 422);
         }
 
+        $tahun = $request->filled('tahun') ? (int) $request->query('tahun') : null;
+        $prodiParam = $request->filled('id_prodi') ? trim((string) $request->query('id_prodi')) : null;
+        // ID numerik dipertahankan sebagai int agar kompatibel dengan kontrak lama;
+        // teks prodi tetap diterima untuk data yang belum punya id_prodi kanonik.
+        $idProdi = $prodiParam !== null && is_numeric($prodiParam) ? (int) $prodiParam : $prodiParam;
+        $prodiFilter = function ($q) use ($idProdi) {
+            $q->where(function ($w) use ($idProdi) {
+                $w->where('id_prodi', $idProdi)
+                    ->orWhere('prodi', 'like', '%'.$idProdi.'%');
+            });
+        };
+
+        // 1. Kegiatan Penelitian dan PkM dari tabel terunifikasi
+        $kegiatanQuery = Kegiatan::query();
+
+        if ($tahun) {
+            $kegiatanQuery->where(function ($q) use ($tahun) {
+                $q->where('tahun_kegiatan', $tahun)
+                    ->orWhere('tahun_pelaksanaan', $tahun)
+                    ->orWhere('tahun_usulan', $tahun);
+            });
+        }
+
+        if ($idProdi) {
+            $kegiatanQuery->whereHas('anggota.dosen', $prodiFilter);
+        }
+
+        $penelitianQuery = (clone $kegiatanQuery)->whereHas('jenisKegiatan', function ($q) {
+            $q->whereRaw('LOWER(nama_jenis_kegiatan) LIKE ?', ['%penelitian%']);
+        });
+
+        $pkmQuery = (clone $kegiatanQuery)->whereHas('jenisKegiatan', function ($q) {
+            $q->whereRaw('LOWER(nama_jenis_kegiatan) LIKE ?', ['%pkm%'])
+                ->orWhereRaw('LOWER(nama_jenis_kegiatan) LIKE ?', ['%pengabdian%']);
+        });
+
+        $totalPenelitian = (clone $penelitianQuery)->count();
+        $penelitianByStatus = (clone $penelitianQuery)
+            ->select('status_kegiatan', DB::raw('count(*) as total'))
+            ->groupBy('status_kegiatan')
+            ->pluck('total', 'status_kegiatan');
+
+        $totalPkm = (clone $pkmQuery)->count();
+        $pkmByStatus = (clone $pkmQuery)
+            ->select('status_kegiatan', DB::raw('count(*) as total'))
+            ->groupBy('status_kegiatan')
+            ->pluck('total', 'status_kegiatan');
+
+        $hitungMahasiswa = function ($query) {
+            return (clone $query)->whereHas('anggota', function ($q) {
+                $q->whereRaw('LOWER(jenis_anggota) = ?', ['mahasiswa'])
+                    ->orWhereNotNull('id_mahasiswa');
+            })->get(['id_kegiatan'])->unique('id_kegiatan')->count();
+        };
+
+        $mahasiswaPenelitian = $hitungMahasiswa($penelitianQuery);
+        $mahasiswaPkm = $hitungMahasiswa($pkmQuery);
+        $penelitianIds = (clone $penelitianQuery)->pluck('id_kegiatan');
+        $pkmIds = (clone $pkmQuery)->pluck('id_kegiatan');
+
+        // 2. Luaran unified (jurnal, prosiding, buku, HKI, produk)
+        $luaranQuery = Luaran::query();
+
+        if ($tahun) {
+            $luaranQuery->where(function ($q) use ($tahun) {
+                $q->where('tahun_terbit', $tahun)
+                    ->orWhereYear('tanggal_terbit', $tahun)
+                    ->orWhereYear('tanggal_seminar', $tahun)
+                    ->orWhereYear('tanggal_pendaftaran_hki', $tahun)
+                    ->orWhereYear('tanggal_terbit_sertifikat_hki', $tahun)
+                    ->orWhereYear('tanggal_pembuatan', $tahun)
+                    ->orWhereYear('created_at', $tahun);
+            });
+        }
+
+        if ($idProdi) {
+            $luaranQuery->whereHas('dosen', $prodiFilter);
+        }
+
+        $luaran = (clone $luaranQuery)->with(['jenisLuaran', 'evidence'])->get();
+        $totalLuaran = $luaran->count();
+        $luaranByJenis = $luaran->countBy(fn (Luaran $item) => $item->jenisLuaran?->nama_jenis_luaran ?? 'Lainnya');
+
+        // Fallback data lama hanya bila tabel terunifikasi masih kosong
+        $legacyUsed = false;
+        if ($totalPenelitian === 0 && $totalPkm === 0 && $totalLuaran === 0) {
+            $hasLegacy = Schema::hasTable('penelitian')
+                && Schema::hasTable('pkm')
+                && Schema::hasTable('publikasi');
+
+            if ($hasLegacy) {
+                $legacyPenelitian = Penelitian::when($tahun, fn ($q) => $q->where('tahun', $tahun));
+                $legacyPkm = Pkm::when($tahun, fn ($q) => $q->where('tahun', $tahun));
+                $legacyPublikasi = Publikasi::when($tahun, fn ($q) => $q->where('tahun', $tahun));
+
+                if ($legacyPenelitian->exists() || $legacyPkm->exists() || $legacyPublikasi->exists()) {
+                    $totalPenelitian = (clone $legacyPenelitian)->count();
+                    $penelitianByStatus = (clone $legacyPenelitian)->select('status', DB::raw('count(*) as total'))->groupBy('status')->pluck('total', 'status');
+                    $totalPkm = (clone $legacyPkm)->count();
+                    $pkmByStatus = (clone $legacyPkm)->select('status', DB::raw('count(*) as total'))->groupBy('status')->pluck('total', 'status');
+                    $totalLuaran = (clone $legacyPublikasi)->count();
+                    $legacyUsed = true;
+                }
+            }
+        }
+
+        // 3. Dosen, kerja sama, dan pendanaan/hibah
+        $dosenQuery = Dosen::query();
+        if ($idProdi) {
+            $dosenQuery->where($prodiFilter);
+        }
+        $totalDosen = $dosenQuery->count();
+
+        $kerjaSamaQuery = KerjaSama::query();
+        if ($tahun) {
+            $kerjaSamaQuery->where(function ($q) use ($tahun) {
+                $q->where('tahun', $tahun)
+                    ->orWhereYear('tanggal_mulai', $tahun)
+                    ->orWhereYear('tanggal_selesai', $tahun);
+            });
+        }
+        if ($idProdi) {
+            $kerjaSamaQuery->whereHas('dosen', $prodiFilter);
+        }
+
+        $totalKerjaSama = (clone $kerjaSamaQuery)->count();
+        $kerjaSamaAktif = (clone $kerjaSamaQuery)
+            ->whereRaw('LOWER(status) = ?', ['aktif'])
+            ->where(function ($q) {
+                $q->whereNull('tanggal_selesai')
+                    ->orWhere('tanggal_selesai', '>=', now()->toDateString());
+            })
+            ->count();
+        $kerjaSamaByKategori = (clone $kerjaSamaQuery)
+            ->get()
+            ->countBy(fn (KerjaSama $item) => TridharmaData::presentKerjaSama($item)['kategori_kerja_sama']);
+
+        $pendanaanQuery = PendanaanKegiatan::query()->whereHas('kegiatan', function ($q) use ($tahun, $idProdi, $prodiFilter) {
+            if ($tahun) {
+                $q->where(function ($w) use ($tahun) {
+                    $w->where('tahun_kegiatan', $tahun)
+                        ->orWhere('tahun_pelaksanaan', $tahun)
+                        ->orWhere('tahun_usulan', $tahun);
+                });
+            }
+            if ($idProdi) {
+                $q->whereHas('anggota.dosen', $prodiFilter);
+            }
+        });
+        $pendanaan = $pendanaanQuery->with('kegiatan.jenisKegiatan')->get();
+        $pendanaanIds = $pendanaan->pluck('id_kegiatan')->unique()->values();
+        $tingkatDanaByKategori = $pendanaan->countBy(fn (PendanaanKegiatan $item) => TridharmaData::normalizeTingkatDana($item->tingkat_dana ?? $item->jenis_pendanaan));
+
+        $teksPendanaan = fn (PendanaanKegiatan $item) => Str::lower(implode(' ', [
+            (string) $item->sumber_dana,
+            (string) $item->jenis_pendanaan,
+            (string) $item->jenis_kegiatan,
+        ]));
+
+        $hibahNasionalBima = $pendanaan
+            ->filter(fn (PendanaanKegiatan $item) => TridharmaData::normalizeTingkatDana($item->tingkat_dana ?? $item->jenis_pendanaan) === 'nasional'
+                && str_contains($teksPendanaan($item), 'hibah'))
+            ->pluck('id_kegiatan')->unique()->count();
+
+        $hibahInternalPolines = $pendanaan
+            ->filter(fn (PendanaanKegiatan $item) => TridharmaData::normalizeTingkatDana($item->tingkat_dana ?? $item->jenis_pendanaan) === 'internal'
+                && str_contains($teksPendanaan($item), 'hibah'))
+            ->pluck('id_kegiatan')->unique()->count();
+
+        $mandiriIds = $pendanaan
+            ->filter(fn (PendanaanKegiatan $item) => str_contains($teksPendanaan($item), 'mandiri'))
+            ->pluck('id_kegiatan')->unique();
+
+        $hitungMandiri = function ($ids) use ($pendanaanIds, $mandiriIds) {
+            return collect($ids)->filter(function ($id) use ($pendanaanIds, $mandiriIds) {
+                if (! $pendanaanIds->contains($id)) {
+                    return true;
+                }
+
+                return $mandiriIds->contains($id);
+            })->count();
+        };
+
+        // 4. Publikasi dan HKI dengan kategori yang diminta K3
+        $publikasi = $luaran->filter(fn (Luaran $item) => in_array(
+            TridharmaData::kategoriPublikasi($item),
+            TridharmaData::KATEGORI_PUBLIKASI,
+            true,
+        ));
+        $publikasiByKategori = $publikasi->countBy(fn (Luaran $item) => TridharmaData::kategoriPublikasi($item));
+
+        $jurnalScopus = $publikasi
+            ->filter(fn (Luaran $item) => TridharmaData::kategoriPublikasi($item) === 'internasional_bereputasi'
+                || str_contains(Str::lower((string) $item->indeksasi), 'scopus'))
+            ->count();
+
+        $jurnalSinta = $publikasi
+            ->filter(fn (Luaran $item) => TridharmaData::kategoriPublikasi($item) === 'nasional_terakreditasi'
+                || str_contains(Str::lower((string) $item->indeksasi), 'sinta'))
+            ->count();
+
+        $prosidingIeee = $publikasi
+            ->filter(fn (Luaran $item) => TridharmaData::kategoriPublikasi($item) === 'prosiding')
+            ->count();
+
+        $bukuIsbn = $luaran
+            ->filter(fn (Luaran $item) => filled($item->judul_buku) && filled($item->isbn))
+            ->count();
+
+        $hki = $luaran->filter(function (Luaran $item) {
+            $namaJenis = Str::lower((string) ($item->jenisLuaran?->nama_jenis_luaran ?? ''));
+
+            return TridharmaData::kategoriHki($item) !== null
+                || str_contains($namaJenis, 'hki')
+                || str_contains($namaJenis, 'hak cipta');
+        });
+        $hkiByKategori = $hki->countBy(fn (Luaran $item) => TridharmaData::kategoriHki($item) ?? 'lainnya');
+
+        $patenTerdaftar = $hki
+            ->filter(fn (Luaran $item) => TridharmaData::kategoriHki($item) === 'paten'
+                && (filled($item->nomor_pendaftaran_hki) || filled($item->nomor_sertifikat_hki)))
+            ->count();
+
+        $hakCiptaKomputer = $hki
+            ->filter(fn (Luaran $item) => TridharmaData::kategoriHki($item) === 'hak_cipta')
+            ->count();
+
+        $grandTotal = $totalPenelitian + $totalPkm + $totalLuaran;
+
+        // Agregasi kanonik dari service QA melengkapi field yang tidak dihitung inline.
         $summary = $this->akreditasiService->summary([
-            'id_prodi' => $request->filled('id_prodi') ? (int) $request->query('id_prodi') : null,
-            'tahun' => $request->filled('tahun') ? (int) $request->query('tahun') : null,
+            'id_prodi' => $idProdi,
+            'tahun' => $tahun,
         ]);
 
-        return $this->respondWithMeta($request, [
-            'id_prodi' => $summary['filter']['id_prodi'],
-            'tahun' => $summary['filter']['tahun'],
-            'endpoint_alias' => '/api/tridharma-summary',
-        ], 'Ringkasan Tridharma berhasil dihitung.', $summary);
+        $data = array_replace_recursive([
+            'filter_tahun' => $tahun,
+            'filter_id_prodi' => $idProdi,
+            'kegiatan' => [
+                'total' => $totalPenelitian + $totalPkm,
+                'penelitian' => [
+                    'total' => $totalPenelitian,
+                    'by_status' => [
+                        'berjalan' => $penelitianByStatus['Berjalan'] ?? 0,
+                        'selesai' => $penelitianByStatus['Selesai'] ?? 0,
+                        'usulan' => $penelitianByStatus['Usulan'] ?? 0,
+                        'lainnya' => $penelitianByStatus->except(['Berjalan', 'Selesai', 'Usulan'])->sum(),
+                    ],
+                ],
+                'pkm' => [
+                    'total' => $totalPkm,
+                    'by_status' => [
+                        'berjalan' => $pkmByStatus['Berjalan'] ?? 0,
+                        'selesai' => $pkmByStatus['Selesai'] ?? 0,
+                        'usulan' => $pkmByStatus['Usulan'] ?? 0,
+                        'lainnya' => $pkmByStatus->except(['Berjalan', 'Selesai', 'Usulan'])->sum(),
+                    ],
+                ],
+            ],
+            'dosen' => [
+                'total' => $totalDosen,
+            ],
+            'luaran' => [
+                'total' => $totalLuaran,
+                'by_jenis' => $luaranByJenis,
+            ],
+            'hibah' => [
+                'total' => $pendanaanIds->count(),
+                'by_tingkat' => $tingkatDanaByKategori,
+            ],
+            'kerja_sama' => [
+                'total' => $totalKerjaSama,
+                'aktif' => $kerjaSamaAktif,
+                'by_kategori' => $kerjaSamaByKategori,
+            ],
+            // Kompatibilitas respons lama
+            'penelitian' => [
+                'total' => $totalPenelitian,
+                'by_status' => [
+                    'berjalan' => $penelitianByStatus['Berjalan'] ?? 0,
+                    'selesai' => $penelitianByStatus['Selesai'] ?? 0,
+                    'lainnya' => $penelitianByStatus->except(['Berjalan', 'Selesai'])->sum(),
+                ],
+                'total_kegiatan' => $totalPenelitian,
+                'melibatkan_mahasiswa' => $mahasiswaPenelitian,
+                'hibah_nasional_bima' => $hibahNasionalBima,
+                'hibah_internal_polines' => $hibahInternalPolines,
+                'mandiri' => $hitungMandiri($penelitianIds),
+            ],
+            'pkm' => [
+                'total' => $totalPkm,
+                'by_status' => [
+                    'berjalan' => $pkmByStatus['Berjalan'] ?? 0,
+                    'selesai' => $pkmByStatus['Selesai'] ?? 0,
+                    'lainnya' => $pkmByStatus->except(['Berjalan', 'Selesai'])->sum(),
+                ],
+                'total_kegiatan' => $totalPkm,
+                'melibatkan_mahasiswa' => $mahasiswaPkm,
+                'hibah_pkm_nasional' => $hibahNasionalBima,
+                'hibah_internal' => $hibahInternalPolines,
+                'mandiri' => $hitungMandiri($pkmIds),
+            ],
+            'publikasi' => [
+                'total' => $publikasi->count(),
+                'by_kategori' => $publikasiByKategori,
+                'jurnal_internasional_scopus' => $jurnalScopus,
+                'jurnal_nasional_sinta' => $jurnalSinta,
+                'prosiding_seminar_ieee' => $prosidingIeee,
+                'buku_isbn' => $bukuIsbn,
+            ],
+            'hki' => [
+                'total' => $hki->count(),
+                'by_kategori' => $hkiByKategori,
+                'paten_terdaftar' => $patenTerdaftar,
+                'hak_cipta_program_komputer' => $hakCiptaKomputer,
+            ],
+            'kerjasama_dudika_aktif' => $kerjaSamaAktif,
+            'grand_total' => $grandTotal,
+        ], $summary);
+
+        $meta = $this->metaForSummary($request);
+        $meta['source'] = $legacyUsed ? 'legacy_fallback' : 'unified';
+        $meta['id_prodi'] = $idProdi;
+        $meta['tahun'] = $tahun;
+        $meta['endpoint_alias'] = '/api/tridharma-summary';
+
+        return $this->respond(true, 200, 'Ringkasan kegiatan Tridharma berhasil dihitung.', $data, $meta);
     }
+
 
     // Ambil daftar kerja sama yang masih aktif
     public function kerjasamaAktif(Request $request): JsonResponse
@@ -121,7 +452,7 @@ class StatistikController extends Controller
         // Query kerja sama aktif dengan filter status 'Aktif' atau tanggal selesai >= hari ini
         $query = KerjaSama::with(['mitra', 'jenisKerjaSama', 'dosen'])
             ->where(function ($q) use ($today) {
-                $q->where('status', 'Aktif')
+                $q->whereRaw('LOWER(status) = ?', ['aktif'])
                     ->orWhereNull('tanggal_selesai')
                     ->orWhere('tanggal_selesai', '>=', $today);
             });
