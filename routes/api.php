@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\KerjaSamaController;
 use App\Http\Controllers\Api\KonfigurasiMetrikController;
 use App\Http\Controllers\Api\LuaranController;
 use App\Http\Controllers\Api\MitraController;
+use App\Http\Controllers\Api\ExportLaporanController;
 use App\Http\Controllers\Api\EarlyWarningController;
 use App\Http\Controllers\Api\NotifikasiController;
 use App\Http\Controllers\Api\PendidikanController;
@@ -46,6 +47,7 @@ Route::match(['get', 'post'], '/register', [ProfileController::class, 'resourceS
 Route::middleware(['auth.jwt'])->group(function () {
     Route::get('/me', [ProfileController::class, 'me']);
     Route::get('/jenis-luaran', [JenisLuaranController::class, 'index']);
+
     Route::post('/logout', function () {
         return response()->json([
             'success' => true,
@@ -71,7 +73,6 @@ Route::middleware(['auth.jwt'])->group(function () {
 
 // 2. Menu Master Data Lainnya (Khusus Administrator)
 Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR'])->group(function () {
-
     Route::apiResource('jabatan-akademik', JabatanAkademikController::class);
     Route::apiResource('pendidikan', PendidikanController::class);
     Route::apiResource('bidang-keahlian', BidangKeahlianController::class);
@@ -95,6 +96,8 @@ Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,ASESOR'])->group(
 Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,ASESOR'])->prefix('v1')->group(function () {
     Route::get('/gap-kompetensi-dosen', [GapKompetensiDosenController::class, 'index']);
     Route::get('/early-warning', [EarlyWarningController::class, 'index']);
+    Route::get('/export/assessment', [ExportLaporanController::class, 'assessment']);
+    Route::get('/export/dashboard', [ExportLaporanController::class, 'dashboard']);
     Route::get('/assessment/penelitian-detail', [AssessmentKegiatanDetailController::class, 'index'])->defaults('bidang', 'penelitian');
     Route::get('/assessment/pkm-detail', [AssessmentKegiatanDetailController::class, 'index'])->defaults('bidang', 'pkm');
     Route::get('/assessment/kerjasama-detail', [AssessmentKerjaSamaDetailController::class, 'index']);
@@ -113,11 +116,28 @@ Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,DOSEN,ASESOR'])->
     Route::apiResource('aktivitas-kerja-sama', AktivitasKerjaSamaController::class);
 
     // Kegiatan & Luaran (Unified Tridharma & Luaran Ilmiah Sesuai ERD Terbaru)
-    // Rute export harus sebelum apiResource agar tidak tertangkap sebagai {id}
+
+    // Import Penelitian dan PkM
+    Route::post('/kegiatan/import/{jenis}', [KegiatanController::class, 'importExcel']);
+
+    // Export Penelitian dan PkM berdasarkan jenis
+    Route::get('/kegiatan/export/{jenis}', [KegiatanController::class, 'exportExcel']);
+
+    // Template Excel Penelitian dan PkM
+    Route::get('/kegiatan/template/{jenis}', [KegiatanController::class, 'templateExcel']);
+
+    // Export Kegiatan berdasarkan filter
     Route::get('/kegiatan/export', [KegiatanController::class, 'export']);
+
+    // Import Luaran (Buku, Jurnal, Prosiding, HKI, Produk)
+    Route::post('/luaran/import', [LuaranController::class, 'importExcel']);
+
+    // Export Luaran multi-sheet (Buku, Jurnal, Prosiding, HKI, Produk)
     Route::get('/luaran/export', [LuaranController::class, 'export']);
+
     Route::apiResource('kegiatan', KegiatanController::class);
     Route::apiResource('luaran', LuaranController::class);
+
     Route::post('/sertifikasi/sync-profil', [SertifikasiController::class, 'syncProfil']);
     Route::apiResource('sertifikasi', SertifikasiController::class);
 
