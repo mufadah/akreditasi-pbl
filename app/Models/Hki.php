@@ -19,6 +19,9 @@ class Hki extends Model
         'nomor_hki',
         'tahun',
         'id_evidence',
+        'kategori_hki',
+        'status_hki',
+        'tautan_evidence',
     ];
 
     public function dosen(): BelongsTo

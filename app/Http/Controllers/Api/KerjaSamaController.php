@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Concerns\HandlesTridharmaQueries;
+use App\Http\Concerns\HasTridharmaResponse;
 use App\Http\Controllers\Controller;
 use App\Models\AktivitasKerjaSama;
 use App\Models\KerjaSama;
+use App\Support\TridharmaData;
 use App\Services\AuditLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,6 +17,9 @@ use Illuminate\Validation\Rule;
 
 class KerjaSamaController extends Controller
 {
+    use HandlesTridharmaQueries;
+    use HasTridharmaResponse;
+
     // Relasi yang selalu dimuat untuk mencegah N+1 query
     private array $relations = [
         'mitra',
@@ -22,14 +28,20 @@ class KerjaSamaController extends Controller
     ];
 
     // Helper format response JSON standar
-    private function respond(bool $success, int $code, string $message, mixed $data = null): JsonResponse
+    private function respond(bool $success, int $code, string $message, mixed $data = null, ?array $meta = null): JsonResponse
     {
-        return response()->json([
+        $payload = [
             'success' => $success,
             'code' => $code,
             'message' => $message,
             'data' => $data,
-        ], $code);
+        ];
+
+        if ($meta !== null) {
+            $payload['meta'] = $meta;
+        }
+
+        return response()->json($payload, $code);
     }
 
     // Ambil daftar aktivitas implementasi dari satu kerja sama
@@ -117,6 +129,28 @@ class KerjaSamaController extends Controller
         return $this->respond(true, 200, 'Masa berlaku kerja sama berhasil diperpanjang.', $kerjaSama->fresh($this->relations));
     }
 
+    /**
+     * Terima alias field baru/lama kerja sama dan normalisasi nilainya.
+     *
+     * @return array<string, mixed>
+     */
+    private function requestData(Request $request): array
+    {
+        $input = $request->all();
+
+        foreach (['tingkat', 'status', 'kategori_kerjasama', 'kategori_kerja_sama'] as $field) {
+            if (isset($input[$field]) && is_string($input[$field])) {
+                $input[$field] = mb_strtolower($input[$field]);
+            }
+        }
+
+        if (! isset($input['kategori_kerjasama']) && isset($input['kategori_kerja_sama'])) {
+            $input['kategori_kerjasama'] = $input['kategori_kerja_sama'];
+        }
+
+        return $input;
+    }
+
     // Aturan validasi data kerja sama
     private function rules(bool $isUpdate = false): array
     {
@@ -128,14 +162,35 @@ class KerjaSamaController extends Controller
             'id_jenis_kerjasama' => ['nullable', 'integer', Rule::exists('jenis_kerja_sama', 'id_jenis_kerjasama')],
             'id_dosen' => ['nullable', 'integer', Rule::exists('dosen', 'id_dosen')->whereNull('deleted_at')],
             'judul_kerja_sama' => [...$req, 'string', 'max:255'],
-            'tingkat' => [...$req, 'string', 'max:100'],
+            'tingkat' => [...$req, 'string', 'max:100', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), config('tridharma.kerjasama.tingkat', []), true)) {
+                    $fail(' tingkat harus lokal, nasional, atau internasional.');
+                }
+            }],
+            'kategori_kerjasama' => ['nullable', 'string', 'max:50', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), config('tridharma.kerjasama.kategori', []), true)) {
+                    $fail(' kategori_kerjasama harus pendidikan, penelitian, atau pkm.');
+                }
+            }],
             'bentuk_kegiatan' => [...$req, 'string', 'max:255'],
             'tanggal_mulai' => [...$req, 'date'],
             'tanggal_selesai' => [...$req, 'date', 'after_or_equal:tanggal_mulai'],
-            'bukti_dokumen' => ['nullable', 'string', 'max:255'],
+            'tahun' => ['nullable', 'integer', 'digits:4'],
+            'id_prodi' => ['nullable', 'integer', 'min:1'],
+            'bukti_dokumen' => ['nullable', 'string', 'max:2048'],
             'nomor_dokumen' => ['nullable', 'string', 'max:255'],
             'jenis_dokumen' => ['nullable', 'string', 'max:100'],
-            'status' => ['nullable', 'string', 'max:50'],
+            'status' => ['nullable', 'string', 'max:50', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), config('tridharma.kerjasama.status', []), true)) {
+                    $fail(' status harus aktif, nonaktif, selesai, atau kedaluwarsa.');
+                }
+            }],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'is_simulation' => ['nullable', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), ['true', 'false', '1', '0'], true)) {
+                    $fail(' is_simulation harus true atau false.');
+                }
+            }],
         ];
     }
 
@@ -153,28 +208,72 @@ class KerjaSamaController extends Controller
             });
         }
 
-        // Filter berdasarkan mitra, tingkat, jenis kerja sama, dosen, dan status
-        foreach (['id_mitra', 'tingkat', 'id_jenis_kerjasama', 'id_dosen', 'status'] as $filter) {
+        // Filter berdasarkan mitra, jenis kerja sama, dosen, dan status
+        foreach (['id_mitra', 'id_jenis_kerjasama', 'id_dosen', 'status', 'kategori_kerjasama'] as $filter) {
             if ($request->filled($filter)) {
                 $query->where($filter, $request->query($filter));
             }
         }
 
-        $kerjaSama = $query->latest()->paginate($request->integer('per_page', 10));
+        if ($request->filled('tingkat')) {
+            $tingkat = TridharmaData::normalizeTingkatKerjaSama((string) $request->query('tingkat'));
+            $query->whereRaw('LOWER(tingkat) = ?', [$tingkat]);
+        }
 
-        return $this->respond(true, 200, 'Data kerja sama berhasil diambil.', $kerjaSama);
+        // Filter tahun yang mencakup kolom kanonik dan masa berlaku kerja sama
+        if ($request->filled('tahun')) {
+            $tahun = (int) $request->query('tahun');
+            $query->where(function ($q) use ($tahun) {
+                $q->where('tahun', $tahun)
+                    ->orWhereYear('tanggal_mulai', $tahun)
+                    ->orWhereYear('tanggal_selesai', $tahun);
+            });
+        }
+
+        if ($request->boolean('status_aktif')) {
+            $query->whereRaw('LOWER(status) = ?', ['aktif'])
+                ->where(function ($q) {
+                    $q->whereNull('tanggal_selesai')
+                        ->orWhere('tanggal_selesai', '>=', now()->toDateString());
+                });
+        }
+
+        // Filter program studi melalui kolom kanonik atau dosen penanggung jawab
+        if ($request->filled('id_prodi')) {
+            $query->where(function ($q) use ($request) {
+                $q->where('id_prodi', $request->query('id_prodi'))
+                    ->orWhereHas('dosen', fn ($d) => $this->matchProdi($d, $request));
+            });
+        }
+
+        $kerjaSama = $this->transformPaginator(
+            $this->paginateForApi($query->latest(), $request),
+            fn (KerjaSama $item) => TridharmaData::presentKerjaSama($item),
+        );
+
+        return $this->respond(
+            true,
+            200,
+            'Data kerja sama berhasil diambil.',
+            $kerjaSama,
+            $this->metaForPagination($kerjaSama, $request),
+        );
     }
 
     // Tambah data kerja sama baru
     public function store(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), $this->rules());
+        $validator = Validator::make($this->requestData($request), $this->rules());
 
         if ($validator->fails()) {
             return $this->respond(false, 422, 'Validasi gagal.', $validator->errors());
         }
 
         $validated = $validator->validated();
+
+        if (! empty($validated['tingkat'])) {
+            $validated['tingkat'] = TridharmaData::normalizeTingkatKerjaSama($validated['tingkat']);
+        }
 
         // Default status aktif (Fitur 10 Flowchart: "Simpan ke Database dengan status aktif")
         if (empty($validated['status'])) {
@@ -192,7 +291,7 @@ class KerjaSamaController extends Controller
             return $this->respond(false, 500, 'Gagal menyimpan data kerja sama: '.$e->getMessage());
         }
 
-        return $this->respond(true, 201, 'Data kerja sama berhasil ditambahkan.', $kerjaSama->load($this->relations));
+        return $this->respond(true, 201, 'Data kerja sama berhasil ditambahkan.', TridharmaData::presentKerjaSama($kerjaSama->load($this->relations)));
     }
 
     // Ambil detail satu kerja sama beserta profil mitra, jenis, dan dosen
@@ -204,7 +303,7 @@ class KerjaSamaController extends Controller
             return $this->respond(false, 404, 'Data kerja sama tidak ditemukan.');
         }
 
-        return $this->respond(true, 200, 'Detail kerja sama berhasil diambil.', $kerjaSama);
+        return $this->respond(true, 200, 'Detail kerja sama berhasil diambil.', TridharmaData::presentKerjaSama($kerjaSama));
     }
 
     // Update data kerja sama
@@ -216,13 +315,18 @@ class KerjaSamaController extends Controller
             return $this->respond(false, 404, 'Data kerja sama tidak ditemukan.');
         }
 
-        $validator = Validator::make($request->all(), $this->rules(true));
+        $validator = Validator::make($this->requestData($request), $this->rules(true));
 
         if ($validator->fails()) {
             return $this->respond(false, 422, 'Validasi gagal.', $validator->errors());
         }
 
         $validated = $validator->validated();
+
+        if (! empty($validated['tingkat'])) {
+            $validated['tingkat'] = TridharmaData::normalizeTingkatKerjaSama($validated['tingkat']);
+        }
+
         $oldValues = $kerjaSama->toArray();
 
         try {
@@ -236,7 +340,7 @@ class KerjaSamaController extends Controller
             return $this->respond(false, 500, 'Gagal memperbarui data kerja sama: '.$e->getMessage());
         }
 
-        return $this->respond(true, 200, 'Data kerja sama berhasil diperbarui.', $kerjaSama->fresh($this->relations));
+        return $this->respond(true, 200, 'Data kerja sama berhasil diperbarui.', TridharmaData::presentKerjaSama($kerjaSama->fresh($this->relations)));
     }
 
     // Hapus data kerja sama

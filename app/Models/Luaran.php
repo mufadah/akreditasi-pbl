@@ -68,6 +68,10 @@ class Luaran extends Model
         'tanggal_pembuatan',
         'deskripsi_produk',
         'tautan_produk',
+
+        // Kategori kanonik untuk API Akreditasi
+        'kategori_publikasi',
+        'kategori_hki',
     ];
 
     /**

@@ -16,6 +16,16 @@ class KerjaSama extends Model
 
     protected $hidden = ['id_kerjasama'];
 
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'tahun' => 'integer',
+        ];
+    }
+
     public function mitra(): BelongsTo
     {
         return $this->belongsTo(Mitra::class, 'id_mitra', 'id_mitra');

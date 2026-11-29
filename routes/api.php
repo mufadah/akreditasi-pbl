@@ -170,10 +170,14 @@ Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,DOSEN,ASESOR'])->
     Route::get('/audit-logs', [AuditLogController::class, 'index']);
     Route::get('/audit-logs/{id}', [AuditLogController::class, 'show']);
 
+    // Kontrak API Akreditasi: alias ringkasan Tridharma (path legacy tetap didukung)
+    Route::get('/tridharma-summary', [StatistikController::class, 'tridharmaSummary']);
+
     // API V1: Endpoint Statistik & Agregasi Data Dashboard
     Route::prefix('v1')->group(function () {
         Route::get('/dosen/statistik', [StatistikController::class, 'dosenStatistik']);
         Route::get('/tridharma/summary', [StatistikController::class, 'tridharmaSummary']);
+        Route::get('/tridharma-summary', [StatistikController::class, 'tridharmaSummary']);
         Route::get('/kerjasama/aktif', [StatistikController::class, 'kerjasamaAktif']);
         // Rute Dashboard & 4 Tab Analitik
         // Route::get('/dashboard', [StatistikController::class, 'dashboard']);
