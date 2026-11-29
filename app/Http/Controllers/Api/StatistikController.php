@@ -131,9 +131,9 @@ class StatistikController extends Controller
 
         // Fallback ke tabel lama jika tabel unifikasi belum di-backfill dan data lama ada
         if ($totalPenelitian === 0 && $totalPkm === 0 && $totalLuaran === 0) {
-            $hasLegacy = \Illuminate\Support\Facades\Schema::hasTable('penelitian')
-                && \Illuminate\Support\Facades\Schema::hasTable('pkm')
-                && \Illuminate\Support\Facades\Schema::hasTable('publikasi');
+            $hasLegacy = Schema::hasTable('penelitian')
+                && Schema::hasTable('pkm')
+                && Schema::hasTable('publikasi');
 
             if ($hasLegacy) {
                 $legacyPenelitian = Penelitian::when($tahun, fn ($q) => $q->where('tahun', $tahun));

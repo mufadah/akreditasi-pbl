@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\AktivitasKerjaSama;
 use App\Models\KerjaSama;
 use App\Services\AuditLogService;
+use App\Services\NotifikasiService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -312,7 +314,7 @@ class KerjaSamaController extends Controller
             $item->update(['status' => 'Kedaluwarsa']);
             $updatedCount++;
 
-            \App\Services\NotifikasiService::kirimKeRole(
+            NotifikasiService::kirimKeRole(
                 ['ADMINISTRATOR', 'KAPRODI'],
                 'KERJASAMA_KEDALUWARSA',
                 'Dokumen Kerja Sama Telah Kedaluwarsa',
@@ -328,8 +330,8 @@ class KerjaSamaController extends Controller
             ->get();
 
         foreach ($expiringSoon as $item) {
-            $sisaHari = now()->diffInDays(\Carbon\Carbon::parse($item->tanggal_selesai));
-            \App\Services\NotifikasiService::kirimKeRole(
+            $sisaHari = now()->diffInDays(Carbon::parse($item->tanggal_selesai));
+            NotifikasiService::kirimKeRole(
                 ['ADMINISTRATOR', 'KAPRODI'],
                 'KERJASAMA_REMINDER',
                 'Peringatan Masa Berlaku Kerja Sama',
