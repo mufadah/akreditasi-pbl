@@ -8,7 +8,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Pendidikan extends Model
 {
     protected $table = 'pendidikan';
+
     protected $primaryKey = 'id_pendidikan';
+
     protected $guarded = ['id_pendidikan'];
 
     public function dosen(): HasMany

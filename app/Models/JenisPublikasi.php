@@ -10,6 +10,7 @@ class JenisPublikasi extends Model
     protected $table = 'jenis_publikasi';
 
     protected $primaryKey = 'id_jenis_publikasi';
+
     protected $guarded = ['id_jenis_publikasi'];
 
     public function publikasi(): HasMany

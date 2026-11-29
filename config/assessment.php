@@ -51,7 +51,7 @@ return [
             ],
         ],
     ],
-        'pkm' => [
+    'pkm' => [
         'PKM-01' => [
             'nama' => 'Rata-rata jumlah kegiatan PkM DTPS pada tahun penilaian',
             'metrik' => 'rata_kegiatan',

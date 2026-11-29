@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\K1ApiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -50,7 +51,7 @@ class ProfileController extends Controller
 
         // Jika request membawa email dan password, teruskan autentikasi ke API SSO K1
         if ($request->filled('email') && $request->filled('password')) {
-            $k1Service = app(\App\Services\K1ApiService::class);
+            $k1Service = app(K1ApiService::class);
             $k1Response = $k1Service->login($request->input('email'), $request->input('password'));
 
             if ($k1Response && ! empty($k1Response['success'])) {
