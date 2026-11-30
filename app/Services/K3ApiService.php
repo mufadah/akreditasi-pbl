@@ -8,12 +8,13 @@ use Illuminate\Support\Facades\Log;
 class K3ApiService
 {
     protected ?string $baseUrl;
+
     protected ?string $apiKey;
 
     public function __construct()
     {
         $this->baseUrl = config('services.k3.url', env('K3_API_URL', ''));
-        $this->apiKey  = config('services.k3.key', env('K3_API_KEY', ''));
+        $this->apiKey = config('services.k3.key', env('K3_API_KEY', ''));
     }
 
     /**
@@ -91,7 +92,8 @@ class K3ApiService
     public function kirimHasilAssessment(array $payload): bool
     {
         if (empty($this->baseUrl)) {
-            Log::info("Mock: Hasil assessment berhasil dikirim ke K3.", $payload);
+            Log::info('Mock: Hasil assessment berhasil dikirim ke K3.', $payload);
+
             return true;
         }
 
@@ -103,6 +105,7 @@ class K3ApiService
             return $response->successful();
         } catch (\Throwable $e) {
             Log::error("Gagal mengirim hasil assessment ke API K3: {$e->getMessage()}");
+
             return false;
         }
     }

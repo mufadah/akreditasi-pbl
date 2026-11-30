@@ -43,8 +43,12 @@ jobs:
           echo "Running database migrations..."
           php artisan migrate --force
 
-          echo "Syncing Swagger API documentation..."
-          php artisan swagger:sync || true
+          echo "Syncing lecturer data from PDA..."
+          php artisan pda:sync-dosen --no-interaction \
+            || echo "PDA sync skipped: portal PDA menolak akses dari runner ini. Data dosen existing tidak diubah."
+
+          echo "Generating Swagger API documentation..."
+          php artisan l5-swagger:generate --no-interaction
 
           echo "Rebuilding Laravel caches..."
           php artisan config:clear
