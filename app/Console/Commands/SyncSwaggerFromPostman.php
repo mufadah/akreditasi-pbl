@@ -42,7 +42,7 @@ class SyncSwaggerFromPostman extends Command
         'Aktivitas Kerja Sama' => 'Endpoint API Pelaksanaan & Aktivitas Implementasi Kerja Sama',
         'Evidence' => 'Endpoint API Repository Dokumen, Berkas Fisik, Link Drive & Validasi Kaprodi',
         'Validasi Mahasiswa' => 'Endpoint API Validasi Keabsahan NIM Mahasiswa (Integrasi Sistem K1)',
-        'Statistik' => 'Endpoint API Statistik, Agregasi, Rasio Dosen-Mahasiswa & Dashboard LAM',
+        'Statistik' => 'Endpoint API Statistik, Agregasi, Rasio Dosen-Mahasiswa, Dashboard LAM & Ringkasan Tridharma (kontrak API Akreditasi)',
         'Sertifikasi' => 'Fitur 9: Pengelolaan Data Sertifikasi Pendidik & Kompetensi Profesi',
         'Assessment & Gap Analysis' => 'Fitur 12: Kalkulasi Gap Analysis & Evaluasi Rubrik LAM K3',
         'Konfigurasi Metrik' => 'Fitur 13: Pemetaan Indikator K3 dan Rumus Formula Metrik K2',
@@ -124,6 +124,103 @@ class SyncSwaggerFromPostman extends Command
                             'errors' => ['type' => 'object'],
                         ],
                     ],
+                    'TridharmaPagination' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'current_page' => ['type' => 'integer', 'example' => 1],
+                            'per_page' => ['type' => 'integer', 'example' => 10],
+                            'total' => ['type' => 'integer', 'example' => 25],
+                            'last_page' => ['type' => 'integer', 'example' => 3],
+                            'from' => ['type' => 'integer', 'example' => 1],
+                            'to' => ['type' => 'integer', 'example' => 10],
+                            'has_more' => ['type' => 'boolean', 'example' => true],
+                        ],
+                    ],
+                    'TridharmaSummaryMeta' => [
+                        'type' => 'object',
+                        'description' => 'Meta kontrak API Akreditasi. is_simulation selalu false pada data produksi.',
+                        'properties' => [
+                            'pagination' => ['nullable' => true, 'example' => null, 'description' => 'Selalu null pada endpoint ringkasan.'],
+                            'filters' => [
+                                'type' => 'object',
+                                'example' => ['id_prodi' => 1, 'tahun' => 2025],
+                                'description' => 'Filter yang benar-benar dikirim klien.',
+                            ],
+                            'is_simulation' => ['type' => 'boolean', 'example' => false],
+                            'source' => ['type' => 'string', 'enum' => ['unified', 'legacy_fallback'], 'example' => 'unified'],
+                            'id_prodi' => [
+                                'description' => 'Filter prodi yang dipakai (integer atau teks).',
+                                'oneOf' => [
+                                    ['type' => 'integer', 'example' => 1],
+                                    ['type' => 'string', 'example' => 'Teknologi Rekayasa Komputer'],
+                                ],
+                                'nullable' => true,
+                            ],
+                            'tahun' => ['type' => 'integer', 'nullable' => true, 'example' => 2025],
+                            'endpoint_alias' => ['type' => 'string', 'example' => '/api/tridharma-summary'],
+                        ],
+                    ],
+                    'TridharmaSummaryResponse' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'success' => ['type' => 'boolean', 'example' => true],
+                            'code' => ['type' => 'integer', 'example' => 200],
+                            'message' => ['type' => 'string', 'example' => 'Ringkasan kegiatan Tridharma berhasil dihitung.'],
+                            'data' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'filter_tahun' => ['type' => 'integer', 'nullable' => true, 'example' => 2025],
+                                    'filter_id_prodi' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                                    'kegiatan' => ['type' => 'object', 'description' => 'Total penelitian dan PkM beserta statusnya.'],
+                                    'dosen' => ['type' => 'object', 'properties' => ['total' => ['type' => 'integer', 'example' => 25]]],
+                                    'luaran' => ['type' => 'object'],
+                                    'hibah' => ['type' => 'object'],
+                                    'kerja_sama' => ['type' => 'object'],
+                                    'penelitian' => ['type' => 'object', 'description' => 'Kompatibilitas respons lama.'],
+                                    'pkm' => ['type' => 'object', 'description' => 'Kompatibilitas respons lama.'],
+                                    'publikasi' => ['type' => 'object'],
+                                    'hki' => ['type' => 'object'],
+                                    'kerjasama_dudika_aktif' => ['type' => 'integer', 'example' => 4],
+                                    'grand_total' => ['type' => 'integer', 'example' => 120],
+                                ],
+                            ],
+                            'meta' => ['$ref' => '#/components/schemas/TridharmaSummaryMeta'],
+                        ],
+                    ],
+                    'TridharmaListMeta' => [
+                        'type' => 'object',
+                        'description' => 'Field pagination juga tersedia di root meta untuk klien lama.',
+                        'properties' => [
+                            'current_page' => ['type' => 'integer', 'example' => 1],
+                            'per_page' => ['type' => 'integer', 'example' => 10],
+                            'total' => ['type' => 'integer', 'example' => 25],
+                            'last_page' => ['type' => 'integer', 'example' => 3],
+                            'from' => ['type' => 'integer', 'example' => 1],
+                            'to' => ['type' => 'integer', 'example' => 10],
+                            'has_more' => ['type' => 'boolean', 'example' => true],
+                            'pagination' => ['$ref' => '#/components/schemas/TridharmaPagination'],
+                            'filters' => ['type' => 'object', 'example' => ['id_prodi' => 1, 'tahun' => 2025]],
+                            'is_simulation' => ['type' => 'boolean', 'example' => false],
+                        ],
+                    ],
+                    'TridharmaListResponse' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'success' => ['type' => 'boolean', 'example' => true],
+                            'code' => ['type' => 'integer', 'example' => 200],
+                            'message' => ['type' => 'string', 'example' => 'Data berhasil diambil.'],
+                            'data' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'current_page' => ['type' => 'integer', 'example' => 1],
+                                    'per_page' => ['type' => 'integer', 'example' => 10],
+                                    'total' => ['type' => 'integer', 'example' => 25],
+                                    'data' => ['type' => 'array', 'items' => ['type' => 'object']],
+                                ],
+                            ],
+                            'meta' => ['$ref' => '#/components/schemas/TridharmaListMeta'],
+                        ],
+                    ],
                 ],
             ],
         ];
@@ -155,6 +252,7 @@ class SyncSwaggerFromPostman extends Command
 
         $this->addKerjaSamaResponseExamples($paths);
         $this->applyDosenDocumentation($paths);
+        $this->applyTridharmaContractDocumentation($paths);
 
         $openapi['tags'] = array_map(function ($t) {
             return [
@@ -312,6 +410,206 @@ class SyncSwaggerFromPostman extends Command
                 ],
             ];
         }
+    }
+
+    /**
+     * Dokumentasi untuk kontrak API Akreditasi yang dipakai lembar prodi K3.
+     *
+     * @param  array<string, array<string, mixed>>  $paths
+     */
+    private function applyTridharmaContractDocumentation(array &$paths): void
+    {
+        $summaryDescription = "Ringkasan Tridharma untuk lembar akreditasi prodi (K3).\n\n"
+            ."**Alias yang setara:** `GET /api/tridharma-summary`, `GET /api/v1/tridharma-summary`, dan `GET /api/v1/tridharma/summary`.\n\n"
+            ."**Filter:** `id_prodi` (ID numerik atau teks prodi), `tahun` (4 digit), `page`, `per_page` (maks. 100), dan `is_simulation`.\n\n"
+            ."Respons memakai envelope standar dengan `meta.filters` berisi filter yang dikirim, `meta.source` (`unified` atau `legacy_fallback`), dan `meta.is_simulation = false` untuk data produksi. Seluruh angka dihitung dari data nyata, bukan simulasi.\n\n"
+            .'Memerlukan JWT dengan role ADMINISTRATOR, KAPRODI, DOSEN, atau ASESOR.';
+
+        $summaryParameters = [
+            $this->queryParameter('id_prodi', ['type' => 'string', 'example' => '1'], 'Filter program studi: ID numerik atau teks prodi pada data lama.'),
+            $this->queryParameter('tahun', ['type' => 'integer', 'example' => 2025], 'Filter tahun kegiatan/luaran (4 digit).'),
+            $this->queryParameter('page', ['type' => 'integer', 'default' => 1, 'minimum' => 1], 'Nomor halaman.'),
+            $this->queryParameter('per_page', ['type' => 'integer', 'default' => 10, 'minimum' => 1, 'maximum' => 100], 'Jumlah data per halaman.'),
+            $this->queryParameter('is_simulation', ['type' => 'boolean', 'default' => false], 'Flag simulasi; data produksi selalu false.'),
+        ];
+
+        $summaryExample = [
+            'success' => true,
+            'code' => 200,
+            'message' => 'Ringkasan kegiatan Tridharma berhasil dihitung.',
+            'data' => [
+                'filter_tahun' => 2025,
+                'filter_id_prodi' => 1,
+                'kegiatan' => [
+                    'total' => 30,
+                    'penelitian' => ['total' => 20, 'by_status' => ['berjalan' => 12, 'selesai' => 6, 'usulan' => 2, 'lainnya' => 0]],
+                    'pkm' => ['total' => 10, 'by_status' => ['berjalan' => 6, 'selesai' => 3, 'usulan' => 1, 'lainnya' => 0]],
+                ],
+                'dosen' => ['total' => 25],
+                'luaran' => ['total' => 45, 'by_jenis' => []],
+                'hibah' => ['total' => 12, 'by_tingkat' => []],
+                'kerja_sama' => ['total' => 8, 'aktif' => 4, 'by_kategori' => []],
+                'penelitian' => [
+                    'total' => 20,
+                    'total_kegiatan' => 20,
+                    'melibatkan_mahasiswa' => 15,
+                    'hibah_nasional_bima' => 3,
+                    'hibah_internal_polines' => 2,
+                    'mandiri' => 15,
+                ],
+                'pkm' => [
+                    'total' => 10,
+                    'total_kegiatan' => 10,
+                    'melibatkan_mahasiswa' => 8,
+                    'hibah_pkm_nasional' => 2,
+                    'hibah_internal' => 1,
+                    'mandiri' => 7,
+                ],
+                'publikasi' => [
+                    'total' => 30,
+                    'jurnal_internasional_scopus' => 5,
+                    'jurnal_nasional_sinta' => 12,
+                    'prosiding_seminar_ieee' => 3,
+                    'buku_isbn' => 4,
+                ],
+                'hki' => ['total' => 7, 'paten_terdaftar' => 2, 'hak_cipta_program_komputer' => 4],
+                'kerjasama_dudika_aktif' => 4,
+                'grand_total' => 85,
+            ],
+            'meta' => [
+                'pagination' => null,
+                'filters' => ['id_prodi' => 1, 'tahun' => 2025],
+                'is_simulation' => false,
+                'source' => 'unified',
+                'id_prodi' => 1,
+                'tahun' => 2025,
+                'endpoint_alias' => '/api/tridharma-summary',
+            ],
+        ];
+
+        $summaryOperations = [
+            '/api/tridharma-summary' => ['getTridharmaSummary', 'Ringkasan Tridharma (kontrak API Akreditasi)'],
+            '/api/v1/tridharma-summary' => ['getTridharmaSummaryV1Alias', 'Ringkasan Tridharma — alias v1'],
+            '/api/v1/tridharma/summary' => ['getTridharmaSummaryLegacy', 'Ringkasan Tridharma — path lama'],
+        ];
+
+        foreach ($summaryOperations as $path => [$operationId, $summary]) {
+            $paths[$path]['get'] = [
+                'tags' => ['Statistik'],
+                'summary' => $summary,
+                'description' => $summaryDescription,
+                'operationId' => $operationId,
+                'security' => [['bearerAuth' => []]],
+                'parameters' => $summaryParameters,
+                'responses' => [
+                    '200' => [
+                        'description' => 'Ringkasan kegiatan Tridharma berhasil dihitung.',
+                        'content' => [
+                            'application/json' => [
+                                'schema' => ['$ref' => '#/components/schemas/TridharmaSummaryResponse'],
+                                'example' => $summaryExample,
+                            ],
+                        ],
+                    ],
+                    '401' => ['description' => 'Unauthenticated: Token JWT tidak valid atau sesi berakhir.'],
+                    '403' => ['description' => 'Forbidden: role tidak diizinkan mengakses ringkasan.'],
+                    '422' => [
+                        'description' => 'Validasi gagal: tahun harus 4 digit, page/per_page harus positif, is_simulation harus boolean.',
+                        'content' => [
+                            'application/json' => [
+                                'schema' => ['$ref' => '#/components/schemas/ValidationErrorResponse'],
+                            ],
+                        ],
+                    ],
+                ],
+            ];
+        }
+
+        $listParameters = [
+            $this->queryParameter('id_prodi', ['type' => 'string', 'example' => '1'], 'Filter program studi melalui dosen anggota/terkait (ID numerik atau teks prodi).'),
+            $this->queryParameter('tahun', ['type' => 'integer', 'example' => 2025], 'Filter tahun (4 digit).'),
+            $this->queryParameter('page', ['type' => 'integer', 'default' => 1, 'minimum' => 1], 'Nomor halaman.'),
+            $this->queryParameter('per_page', ['type' => 'integer', 'default' => 10, 'minimum' => 1, 'maximum' => 10000], 'Jumlah data per halaman; dibatasi maksimal 10000.'),
+            $this->queryParameter('all', ['type' => 'boolean', 'default' => false], 'Jika true, seluruh data diambil dalam satu halaman.'),
+            $this->queryParameter('is_simulation', ['type' => 'boolean', 'default' => false], 'Flag simulasi; data produksi selalu false.'),
+        ];
+
+        foreach (['/api/kegiatan', '/api/luaran', '/api/kerja-sama'] as $path) {
+            if (! isset($paths[$path]['get'])) {
+                continue;
+            }
+
+            $operation = &$paths[$path]['get'];
+            $operation['parameters'] = $this->mergeDocumentationParameters($operation['parameters'] ?? [], $listParameters);
+
+            $contractNote = "**Kontrak API Akreditasi:** mendukung filter `id_prodi`, `tahun`, `page`, `per_page` (maks. 10000), dan `all=true`. "
+                .'Respons menyertakan `meta.pagination`, `meta.filters`, dan `meta.is_simulation` (selalu false untuk data produksi).';
+            if (! str_contains((string) ($operation['description'] ?? ''), 'Kontrak API Akreditasi')) {
+                $operation['description'] = rtrim((string) ($operation['description'] ?? ''))."\n\n".$contractNote;
+            }
+
+            if (! isset($operation['responses']['200']['content']['application/json'])) {
+                $operation['responses']['200']['content']['application/json'] = [];
+            }
+            $content = &$operation['responses']['200']['content']['application/json'];
+            $content['schema'] = ['$ref' => '#/components/schemas/TridharmaListResponse'];
+
+            if (isset($content['example']) && is_array($content['example'])) {
+                $pagination = [
+                    'current_page' => 1,
+                    'per_page' => 10,
+                    'total' => 25,
+                    'last_page' => 3,
+                    'from' => 1,
+                    'to' => 10,
+                    'has_more' => true,
+                ];
+                $content['example']['meta'] = array_merge($pagination, [
+                    'pagination' => $pagination,
+                    'filters' => ['id_prodi' => 1, 'tahun' => 2025],
+                    'is_simulation' => false,
+                ]);
+            }
+            unset($content, $operation);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $schema
+     *
+     * @return array<string, mixed>
+     */
+    private function queryParameter(string $name, array $schema, string $description): array
+    {
+        return [
+            'name' => $name,
+            'in' => 'query',
+            'required' => false,
+            'description' => $description,
+            'schema' => $schema,
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $existing
+     * @param  array<int, array<string, mixed>>  $contract
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function mergeDocumentationParameters(array $existing, array $contract): array
+    {
+        $byName = [];
+        foreach ($existing as $parameter) {
+            if (is_array($parameter) && isset($parameter['name'])) {
+                $byName[(string) $parameter['name']] = $parameter;
+            }
+        }
+
+        foreach ($contract as $parameter) {
+            $byName[(string) $parameter['name']] = $parameter;
+        }
+
+        return array_values($byName);
     }
 
     private function addKerjaSamaResponseExamples(array &$paths): void
