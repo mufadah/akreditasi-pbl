@@ -14,10 +14,14 @@ class PendanaanKegiatan extends Model
     protected $fillable = [
         'id_kegiatan',
         'sumber_dana',
+        'tingkat_dana',
+        'jenis_kegiatan',
         'jumlah_dana',
         'tahun_pendanaan',
         'jenis_pendanaan',
         'keterangan',
+        'tahun',
+        'bukti_dokumen',
     ];
 
     /**
@@ -28,6 +32,7 @@ class PendanaanKegiatan extends Model
         return [
             'jumlah_dana' => 'decimal:2',
             'tahun_pendanaan' => 'integer',
+            'tahun' => 'integer',
         ];
     }
 

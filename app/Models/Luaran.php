@@ -16,6 +16,9 @@ class Luaran extends Model
         'id_kegiatan',
         'id_dosen',
         'id_jenis_luaran',
+        'pda_id',
+        'judul_publikasi',
+        'dosen_daftar',
 
         // Field Buku
         'judul_buku',
@@ -30,12 +33,19 @@ class Luaran extends Model
         // Field Jurnal
         'nama_jurnal',
         'issn',
+        'e_issn',
         'volume',
         'tanggal_terbit',
         'doi',
         'nomor_edisi',
+        'edisi',
         'halaman_jurnal',
         'indeksasi',
+        'kuartil',
+        'penerbit',
+        'keterangan',
+        'pda_kategori',
+        'pda_metadata',
         'tautan_jurnal',
 
         // Field Prosiding
@@ -68,6 +78,10 @@ class Luaran extends Model
         'tanggal_pembuatan',
         'deskripsi_produk',
         'tautan_produk',
+
+        // Kategori kanonik untuk API Akreditasi
+        'kategori_publikasi',
+        'kategori_hki',
     ];
 
     /**
@@ -103,5 +117,13 @@ class Luaran extends Model
     public function evidence(): HasMany
     {
         return $this->hasMany(Evidence::class, 'id_luaran', 'id_luaran');
+    }
+
+    /**
+     * Authors (penulis) for this luaran
+     */
+    public function penulis(): HasMany
+    {
+        return $this->hasMany(LuaranPenulis::class, 'id_luaran', 'id_luaran');
     }
 }

@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\JenisHki;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Schema;
 
 class JenisHkiSeeder extends Seeder
 {
@@ -12,7 +13,7 @@ class JenisHkiSeeder extends Seeder
      */
     public function run(): void
     {
-        if (! \Illuminate\Support\Facades\Schema::hasTable('jenis_hki')) {
+        if (! Schema::hasTable('jenis_hki')) {
             return;
         }
 
@@ -21,6 +22,7 @@ class JenisHkiSeeder extends Seeder
             'Paten',
             'Merek',
             'Desain Industri',
+            'Produk Teknologi',
         ];
 
         foreach ($data as $nama) {

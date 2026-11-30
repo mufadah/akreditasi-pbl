@@ -29,7 +29,7 @@ return new class extends Migration
             $table->decimal('skor_capaian', 8, 2)->nullable();
             $table->decimal('skor_target', 8, 2)->nullable();
             $table->enum('status', ['Terpenuhi', 'Gap Terdeteksi', 'Butuh Konfigurasi Admin'])
-                  ->default('Butuh Konfigurasi Admin');
+                ->default('Butuh Konfigurasi Admin');
             $table->decimal('gap', 8, 2)->nullable();
             $table->text('rekomendasi')->nullable();
             $table->timestamp('dikirim_ke_k3_at')->nullable();

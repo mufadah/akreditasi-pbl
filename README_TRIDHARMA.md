@@ -285,3 +285,54 @@ Endpoint `POST /api/pkm` dan `PUT /api/pkm/{id}` kini mendukung penambahan relas
 ```
 
 *Catatan Update (`PUT /api/pkm/{id}`): Menggunakan **replace strategy**. Apabila field `anggota` dikirimkan, data anggota lama akan dihapus dan digantikan seluruhnya dengan data array baru.*
+
+---
+
+## 6. Integrasi API Akreditasi (Tridharma)
+
+### A. Endpoint ringkasan
+
+```text
+GET /api/tridharma-summary?id_prodi={id}&tahun={tahun}&page=1&per_page=10
+GET /api/v1/tridharma-summary?id_prodi={id}&tahun={tahun}
+GET /api/v1/tridharma/summary?id_prodi={id}&tahun={tahun}
+```
+
+Ketiga rute tetap berada di dalam grup `auth.jwt` + `jwt.role`. Jangan menambahkan bypass Swagger pada rute ini.
+
+Ringkasan memuat `dosen`, `penelitian`, `pkm`, `publikasi`, `hki`, `hibah`, `kerja_sama`, dan `kerjasama_dudika_aktif`. Field turunan yang diminta K3 juga disertakan: `total_kegiatan`, `melibatkan_mahasiswa`, `hibah_nasional_bima`, `hibah_internal_polines`, `mandiri`, `jurnal_internasional_scopus`, `jurnal_nasional_sinta`, `prosiding_seminar_ieee`, `buku_isbn`, `paten_terdaftar`, dan `hak_cipta_program_komputer`. Semua nilai dihitung dari data nyata; `meta.is_simulation` selalu `false`. Jika fallback tabel lama dipakai, `meta.source` bernilai `legacy_fallback`.
+
+### B. Field pendanaan
+
+`POST/PUT /api/kegiatan` menerima `pendanaan[]` dengan field:
+
+```json
+{
+  "sumber_dana": "Hibah BIMA",
+  "jumlah_dana": 50000000,
+  "tahun": 2025,
+  "tingkat_dana": "Nasional",
+  "jenis_pendanaan": "Hibah",
+  "bukti_dokumen": "https://example.test/hibah-bima.pdf"
+}
+```
+
+`tingkat_dana` dinormalisasi menjadi `internal|lokal|nasional|internasional`. `jenis_kegiatan` diisi otomatis dari nama jenis kegiatan induk bila tidak dikirim. Respons `kegiatan` selalu menyertakan `id_jenis_kegiatan`, `nama_jenis_kegiatan`, `kategori_kegiatan` (`penelitian|pkm|lainnya`), dan array `pendanaan` dengan field `id_kegiatan`, `sumber_dana`, `tingkat_dana`, `jenis_kegiatan`, `jumlah_dana`, `tahun`, `bukti_dokumen`.
+
+### C. Luaran dan kerja sama
+
+Respons `luaran` menambah `kategori_publikasi` (`internasional_bereputasi|internasional|nasional_terakreditasi|nasional|prosiding`), `kategori_hki` (`paten|hak_cipta|desain_industri|produk_teknologi`), `status_terdaftar`, `status_tersertifikasi`, dan `tautan_evidence`.
+
+Respons `kerja_sama` menambah `kategori_kerja_sama` (`pendidikan|penelitian|pkm|lainnya`), `tingkat_kerja_sama` (`lokal|nasional|internasional`), `status_aktif`, `tanggal_berlaku`, dan `tautan_dokumen_kerja_sama`.
+
+### D. Konsistensi query dan pagination
+
+Endpoint daftar `kegiatan`, `luaran`, dan `kerja-sama` menerima `id_prodi`, `tahun`, `page`, `per_page`, serta `all=true` untuk mengambil seluruh data. Respons menggunakan envelope standar dengan `meta.pagination`, `meta.filters`, dan `meta.is_simulation`. `per_page` dibatasi maksimal 10000 item.
+
+Karena K2 belum memiliki tabel master prodi, `id_prodi` saat ini dicocokkan dengan kolom teks `dosen.prodi`.
+
+### E. Migration dan keamanan
+
+Jalankan `php artisan migrate` untuk menambah kolom `tingkat_dana`, `jenis_kegiatan`, `bukti_dokumen` pada `pendanaan_kegiatan` dan `kategori_kerja_sama` pada `kerja_sama`.
+
+`SWAGGER_BYPASS_AUTH` kini default `false`. Bypass hanya aktif bila `BYPASS_AUTH=true` atau `SWAGGER_BYPASS_AUTH=true` ditetapkan secara eksplisit. Mode `local` tidak lagi membuka akses otomatis.

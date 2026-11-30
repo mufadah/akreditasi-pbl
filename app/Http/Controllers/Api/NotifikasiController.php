@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Notifikasi;
+use App\Services\NotifikasiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -76,7 +77,7 @@ class NotifikasiController extends Controller
         ]);
 
         if (! empty($validated['role'])) {
-            $count = \App\Services\NotifikasiService::kirimKeRole(
+            $count = NotifikasiService::kirimKeRole(
                 $validated['role'],
                 $validated['tipe'],
                 $validated['judul'],
@@ -87,7 +88,7 @@ class NotifikasiController extends Controller
             return $this->respond(true, 201, "Notifikasi berhasil dikirimkan ke {$count} pengguna dengan role {$validated['role']}.");
         }
 
-        $notifikasi = \App\Services\NotifikasiService::kirim(
+        $notifikasi = NotifikasiService::kirim(
             $validated['user_id'] ?? null,
             $validated['tipe'],
             $validated['judul'],

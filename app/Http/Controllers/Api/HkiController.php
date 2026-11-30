@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Concerns\HasTridharmaResponse;
 use App\Http\Controllers\Controller;
 use App\Models\Hki;
 use Illuminate\Http\JsonResponse;
@@ -12,6 +13,8 @@ use Illuminate\Validation\Rule;
 
 class HkiController extends Controller
 {
+    use HasTridharmaResponse;
+
     // Relasi yang selalu dimuat untuk mencegah N+1 query
     private array $relations = [
         'dosen',
@@ -44,6 +47,24 @@ class HkiController extends Controller
             'judul_hki' => [...$req, 'string', 'max:255'],
             'nomor_hki' => ['nullable', 'string', 'max:255'],
             'tahun' => [...$req, 'integer', 'digits:4'],
+            'kategori_hki' => ['nullable', 'string', 'max:80', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), config('tridharma.hki.kategori', []), true)) {
+                    $fail(' kategori_hki harus paten, hak_cipta, desain_industri, atau produk_teknologi.');
+                }
+            }],
+            'status_hki' => ['nullable', 'string', 'max:50', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), config('tridharma.hki.status', []), true)) {
+                    $fail(' status_hki harus terdaftar atau tersertifikasi.');
+                }
+            }],
+            'tautan_evidence' => ['nullable', 'string', 'max:2048'],
+            'id_prodi' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'is_simulation' => ['nullable', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), ['true', 'false', '1', '0'], true)) {
+                    $fail(' is_simulation harus true atau false.');
+                }
+            }],
         ];
     }
 
@@ -68,10 +89,16 @@ class HkiController extends Controller
             }
         }
 
-        // Paginasi data 10 per halaman
-        $hki = $query->latest()->paginate($request->integer('per_page', 10));
+        // Filter program studi melalui dosen pemilik HKI
+        if ($request->filled('id_prodi')) {
+            $query->whereHas('dosen', fn ($q) => $q->where('dosen.id_prodi', $request->query('id_prodi')));
+        }
 
-        return $this->respond(true, 200, 'Data HKI berhasil diambil.', $hki);
+        // Paginasi data dengan meta yang seragam
+        $perPage = min(max($request->integer('per_page', 10), 1), 100);
+        $hki = $query->latest()->paginate($perPage);
+
+        return $this->respondPaginated($request, $hki, 'Data HKI berhasil diambil.');
     }
 
     // Tambah data HKI baru

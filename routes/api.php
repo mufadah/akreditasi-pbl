@@ -2,32 +2,35 @@
 
 use App\Http\Controllers\Api\AktivitasKerjaSamaController;
 use App\Http\Controllers\Api\AssessmentController;
+use App\Http\Controllers\Api\AssessmentKegiatanDetailController;
+use App\Http\Controllers\Api\AssessmentKerjaSamaDetailController;
 use App\Http\Controllers\Api\AuditLogController;
 use App\Http\Controllers\Api\BidangKeahlianController;
 use App\Http\Controllers\Api\DosenController;
+use App\Http\Controllers\Api\EarlyWarningController;
 use App\Http\Controllers\Api\EvidenceController;
 use App\Http\Controllers\Api\GapKompetensiDosenController;
 use App\Http\Controllers\Api\JabatanAkademikController;
 use App\Http\Controllers\Api\JenisKegiatanController;
 use App\Http\Controllers\Api\JenisKerjaSamaController;
 use App\Http\Controllers\Api\JenisLuaranController;
-use App\Http\Controllers\Api\AssessmentKegiatanDetailController;
 use App\Http\Controllers\Api\KegiatanController;
 use App\Http\Controllers\Api\KerjaSamaController;
+use App\Http\Controllers\Api\KerjaSamaImportExportController;
 use App\Http\Controllers\Api\KonfigurasiMetrikController;
 use App\Http\Controllers\Api\LuaranController;
 use App\Http\Controllers\Api\MitraController;
 use App\Http\Controllers\Api\ExportLaporanController;
-use App\Http\Controllers\Api\EarlyWarningController;
 use App\Http\Controllers\Api\RasioDosenMahasiswaController;
 use App\Http\Controllers\Api\NotifikasiController;
 use App\Http\Controllers\Api\PendidikanController;
-use App\Http\Controllers\Api\ProfileController;
-use App\Http\Controllers\Api\AssessmentKerjaSamaDetailController;
-use App\Http\Controllers\Api\SertifikasiController;
 use App\Http\Controllers\Api\ProduktivitasPerDosenController;
+use App\Http\Controllers\Api\ProfileController;
+use App\Http\Controllers\Api\SertifikasiController;
 use App\Http\Controllers\Api\StatistikController;
 use App\Http\Controllers\Api\TenagaKependidikanController;
+use App\Http\Controllers\Api\TendikImportExportController;
+use App\Http\Controllers\Api\TridharmaEvidenceController;
 use App\Services\K1ApiService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -80,6 +83,9 @@ Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR'])->group(function () {
     Route::post('/tendik/{id}/restore', [TenagaKependidikanController::class, 'restore']);
     Route::post('/tendik/{id}/nonaktifkan', [TenagaKependidikanController::class, 'destroy']);
     Route::delete('/tendik/{id}/nonaktifkan', [TenagaKependidikanController::class, 'destroy']);
+    Route::get('/tendik/template', [TendikImportExportController::class, 'template']);
+    Route::get('/tendik/export', [TendikImportExportController::class, 'export']);
+    Route::post('/tendik/import', [TendikImportExportController::class, 'import']);
     Route::apiResource('tendik', TenagaKependidikanController::class);
     Route::apiResource('jenis-kegiatan', JenisKegiatanController::class);
     Route::apiResource('jenis-luaran', JenisLuaranController::class)->except(['index']);
@@ -103,7 +109,7 @@ Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,ASESOR'])->prefix
     Route::get('/assessment/penelitian-detail', [AssessmentKegiatanDetailController::class, 'index'])->defaults('bidang', 'penelitian');
     Route::get('/assessment/pkm-detail', [AssessmentKegiatanDetailController::class, 'index'])->defaults('bidang', 'pkm');
     Route::get('/assessment/kerjasama-detail', [AssessmentKerjaSamaDetailController::class, 'index']);
-    Route::get('/produktivitas-per-dosen', [ProduktivitasPerDosenController::class, 'index'  ]);
+    Route::get('/produktivitas-per-dosen', [ProduktivitasPerDosenController::class, 'index']);
 });
 
 // 3. Menu Tridharma, Repository Evidence, & Interaksi (Admin, Kaprodi, Dosen, Asesor)
@@ -114,6 +120,9 @@ Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,DOSEN,ASESOR'])->
     Route::get('/kerja-sama/{id}/aktivitas', [KerjaSamaController::class, 'getAktivitas']);
     Route::post('/kerja-sama/{id}/aktivitas', [KerjaSamaController::class, 'storeAktivitas']);
     Route::post('/kerja-sama/{id}/perpanjang', [KerjaSamaController::class, 'perpanjang']);
+    Route::get('/kerja-sama/template', [KerjaSamaImportExportController::class, 'template']);
+    Route::get('/kerja-sama/export', [KerjaSamaImportExportController::class, 'export']);
+    Route::post('/kerja-sama/import', [KerjaSamaImportExportController::class, 'import']);
     Route::apiResource('kerja-sama', KerjaSamaController::class);
     Route::apiResource('aktivitas-kerja-sama', AktivitasKerjaSamaController::class);
 
@@ -164,10 +173,17 @@ Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,DOSEN,ASESOR'])->
     Route::get('/audit-logs', [AuditLogController::class, 'index']);
     Route::get('/audit-logs/{id}', [AuditLogController::class, 'show']);
 
+    // Kontrak API Akreditasi: alias ringkasan Tridharma (path legacy tetap didukung)
+    Route::get('/tridharma-summary', [StatistikController::class, 'tridharmaSummary']);
+
+    // POST transaksional: data Tridharma + evidence dalam satu permintaan.
+    Route::post('/tridharma/evidence', [TridharmaEvidenceController::class, 'store']);
+
     // API V1: Endpoint Statistik & Agregasi Data Dashboard
     Route::prefix('v1')->group(function () {
         Route::get('/dosen/statistik', [StatistikController::class, 'dosenStatistik']);
         Route::get('/tridharma/summary', [StatistikController::class, 'tridharmaSummary']);
+        Route::get('/tridharma-summary', [StatistikController::class, 'tridharmaSummary']);
         Route::get('/kerjasama/aktif', [StatistikController::class, 'kerjasamaAktif']);
         // Rute Dashboard & 4 Tab Analitik
         // Route::get('/dashboard', [StatistikController::class, 'dashboard']);

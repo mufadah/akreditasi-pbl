@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class KonfigurasiMetrik extends Model
 {
     protected $table = 'konfigurasi_metrik';
+
     protected $primaryKey = 'id_metrik';
 
     protected $fillable = [

@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class AnggotaPenelitian extends Model
 {
     protected $table = 'anggota_penelitian';
-    
+
     protected $primaryKey = 'id_anggota';
 
     protected $guarded = ['id_anggota'];

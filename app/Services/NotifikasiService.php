@@ -29,6 +29,7 @@ class NotifikasiService
             ]);
         } catch (\Throwable $e) {
             Log::warning("Gagal mengirim notifikasi in-app: {$e->getMessage()}");
+
             return null;
         }
     }
@@ -62,6 +63,7 @@ class NotifikasiService
             return $count;
         } catch (\Throwable $e) {
             Log::warning("Gagal mengirim notifikasi ke role: {$e->getMessage()}");
+
             return 0;
         }
     }
