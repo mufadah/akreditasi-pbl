@@ -221,6 +221,83 @@ class SyncSwaggerFromPostman extends Command
                             'meta' => ['$ref' => '#/components/schemas/TridharmaListMeta'],
                         ],
                     ],
+                    'TridharmaEvidenceSubmissionRequest' => [
+                        'type' => 'object',
+                        'required' => ['jenis', 'data', 'evidence'],
+                        'description' => 'Assumsi kontrak: `data` adalah payload persis yang diterima endpoint POST induk yang dipilih; `evidence` adalah metadata tautan bukti (bukan upload file).',
+                        'properties' => [
+                            'jenis' => [
+                                'type' => 'string',
+                                'enum' => ['kegiatan', 'luaran', 'kerja_sama'],
+                                'example' => 'kegiatan',
+                                'description' => 'Entitas induk yang dibuat. Untuk penelitian/PkM gunakan `kegiatan` dengan `id_jenis_kegiatan` yang sesuai.',
+                            ],
+                            'data' => [
+                                'type' => 'object',
+                                'description' => 'Payload POST /api/kegiatan, /api/luaran, atau /api/kerja-sama sesuai `jenis`.',
+                                'example' => [
+                                    'id_jenis_kegiatan' => 1,
+                                    'judul_kegiatan' => 'Penelitian Terapan 2026',
+                                    'tahun_kegiatan' => 2026,
+                                    'status_kegiatan' => 'Selesai',
+                                ],
+                            ],
+                            'evidence' => [
+                                'type' => 'object',
+                                'required' => ['nama_file', 'jenis_dokumen', 'url_drive'],
+                                'properties' => [
+                                    'nama_file' => ['type' => 'string', 'maxLength' => 255, 'example' => 'Laporan Akhir Penelitian'],
+                                    'jenis_dokumen' => ['type' => 'string', 'maxLength' => 255, 'example' => 'Laporan Akhir'],
+                                    'url_drive' => ['type' => 'string', 'format' => 'uri', 'maxLength' => 2048, 'example' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view'],
+                                    'tanggal_upload' => ['type' => 'string', 'format' => 'date', 'nullable' => true, 'example' => '2026-11-30'],
+                                ],
+                            ],
+                            'konfirmasi_lanjut' => [
+                                'type' => 'boolean',
+                                'default' => false,
+                                'description' => 'Set true jika tautan evidence sudah pernah dipakai dan tetap ingin disimpan.',
+                            ],
+                            'is_simulation' => ['type' => 'boolean', 'default' => false, 'description' => 'Flag pelaporan; tidak mengubah data yang disimpan.'],
+                        ],
+                    ],
+                    'TridharmaEvidenceSubmissionResponse' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'success' => ['type' => 'boolean', 'example' => true],
+                            'code' => ['type' => 'integer', 'example' => 201],
+                            'message' => ['type' => 'string', 'example' => 'Data kegiatan beserta evidence berhasil disimpan.'],
+                            'data' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'jenis' => ['type' => 'string', 'enum' => ['kegiatan', 'luaran', 'kerja_sama'], 'example' => 'kegiatan'],
+                                    'id_kegiatan' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                                    'id_luaran' => ['type' => 'integer', 'nullable' => true, 'example' => null],
+                                    'id_kerja_sama' => ['type' => 'integer', 'nullable' => true, 'example' => null],
+                                    'kegiatan' => ['type' => 'object', 'nullable' => true],
+                                    'luaran' => ['type' => 'object', 'nullable' => true],
+                                    'kerja_sama' => ['type' => 'object', 'nullable' => true],
+                                    'evidence' => [
+                                        'type' => 'object',
+                                        'properties' => [
+                                            'id_evidence' => ['type' => 'integer', 'example' => 1],
+                                            'nama_file' => ['type' => 'string', 'example' => 'Laporan Akhir Penelitian'],
+                                            'url_drive' => ['type' => 'string', 'format' => 'uri', 'example' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view'],
+                                            'status_validasi' => ['type' => 'string', 'example' => 'Menunggu Validasi'],
+                                        ],
+                                    ],
+                                    'evidence_url' => ['type' => 'string', 'format' => 'uri', 'example' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view'],
+                                ],
+                            ],
+                            'meta' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'is_simulation' => ['type' => 'boolean', 'example' => false],
+                                    'entity' => ['type' => 'string', 'example' => 'kegiatan'],
+                                    'rolled_back' => ['type' => 'boolean', 'example' => false, 'description' => 'Hanya true pada respons gagal ketika transaksi dibatalkan.'],
+                                ],
+                            ],
+                        ],
+                    ],
                 ],
             ],
         ];
@@ -572,6 +649,69 @@ class SyncSwaggerFromPostman extends Command
             }
             unset($content, $operation);
         }
+
+        $paths['/api/tridharma/evidence']['post'] = [
+            'tags' => ['Evidence'],
+            'summary' => 'Buat data Tridharma beserta evidence (transaksional)',
+            'description' => "Fondasi POST yang membuat data induk dan evidence dalam satu transaksi. Jika evidence gagal divalidasi atau URL duplikat tanpa konfirmasi, data induk digulung balik (`meta.rolled_back = true`).\n\n"
+                ."**Assumsi kontrak (belum tertulis di dokumen lampiran):** `jenis` menentukan endpoint induk (`kegiatan`, `luaran`, atau `kerja_sama`); `data` memakai payload endpoint POST yang bersangkutan; `evidence` berisi `nama_file`, `jenis_dokumen`, dan `url_drive`. Penelitian/PkM memakai `jenis=kegiatan` dengan `id_jenis_kegiatan` yang sesuai. Endpoint lama tidak diubah.\n\n"
+                .'Memerlukan JWT dengan role ADMINISTRATOR, KAPRODI, DOSEN, atau ASESOR.',
+            'operationId' => 'storeTridharmaWithEvidence',
+            'security' => [['bearerAuth' => []]],
+            'requestBody' => [
+                'required' => true,
+                'content' => [
+                    'application/json' => [
+                        'schema' => ['$ref' => '#/components/schemas/TridharmaEvidenceSubmissionRequest'],
+                        'example' => [
+                            'jenis' => 'kegiatan',
+                            'data' => [
+                                'id_jenis_kegiatan' => 1,
+                                'judul_kegiatan' => 'Penelitian Terapan 2026',
+                                'tahun_kegiatan' => 2026,
+                                'status_kegiatan' => 'Selesai',
+                            ],
+                            'evidence' => [
+                                'nama_file' => 'Laporan Akhir Penelitian',
+                                'jenis_dokumen' => 'Laporan Akhir',
+                                'url_drive' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view',
+                                'tanggal_upload' => '2026-11-30',
+                            ],
+                            'konfirmasi_lanjut' => false,
+                        ],
+                    ],
+                ],
+            ],
+            'responses' => [
+                '201' => [
+                    'description' => 'Data induk dan evidence berhasil disimpan.',
+                    'content' => [
+                        'application/json' => [
+                            'schema' => ['$ref' => '#/components/schemas/TridharmaEvidenceSubmissionResponse'],
+                        ],
+                    ],
+                ],
+                '401' => ['description' => 'Unauthenticated: Token JWT tidak valid atau sesi berakhir.'],
+                '403' => ['description' => 'Forbidden: role tidak diizinkan.'],
+                '409' => [
+                    'description' => 'Tautan evidence duplikat. Kirim ulang dengan `konfirmasi_lanjut: true`.',
+                    'content' => [
+                        'application/json' => [
+                            'schema' => ['$ref' => '#/components/schemas/TridharmaEvidenceSubmissionResponse'],
+                        ],
+                    ],
+                ],
+                '422' => [
+                    'description' => 'Validasi gagal pada wrapper, data induk, atau evidence; transaksi digulung balik.',
+                    'content' => [
+                        'application/json' => [
+                            'schema' => ['$ref' => '#/components/schemas/TridharmaEvidenceSubmissionResponse'],
+                        ],
+                    ],
+                ],
+                '500' => ['description' => 'Gagal menyimpan data; transaksi digulung balik.'],
+            ],
+        ];
     }
 
     /**
