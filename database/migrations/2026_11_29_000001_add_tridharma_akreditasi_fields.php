@@ -69,7 +69,7 @@ return new class extends Migration
                             ->where('id_kerjasama', $row->id_kerjasama)
                             ->update(['tahun' => (int) substr((string) $row->tanggal_mulai, 0, 4) ?: null]);
                     }
-                });
+                }, 'id_kerja_sama');
         }
 
         if (Schema::hasTable('luaran')) {

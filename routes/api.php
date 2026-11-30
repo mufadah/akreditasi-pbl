@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\SertifikasiController;
 use App\Http\Controllers\Api\StatistikController;
 use App\Http\Controllers\Api\TenagaKependidikanController;
 use App\Http\Controllers\Api\TendikImportExportController;
+use App\Http\Controllers\Api\TridharmaEvidenceController;
 use App\Services\K1ApiService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -172,6 +173,9 @@ Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,DOSEN,ASESOR'])->
 
     // Kontrak API Akreditasi: alias ringkasan Tridharma (path legacy tetap didukung)
     Route::get('/tridharma-summary', [StatistikController::class, 'tridharmaSummary']);
+
+    // POST transaksional: data Tridharma + evidence dalam satu permintaan.
+    Route::post('/tridharma/evidence', [TridharmaEvidenceController::class, 'store']);
 
     // API V1: Endpoint Statistik & Agregasi Data Dashboard
     Route::prefix('v1')->group(function () {
