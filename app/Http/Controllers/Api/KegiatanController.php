@@ -3,8 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Exports\KegiatanExport;
+use App\Http\Concerns\HandlesTridharmaQueries;
+use App\Http\Concerns\HasTridharmaResponse;
 use App\Http\Controllers\Controller;
+use App\Imports\KegiatanImport;
 use App\Models\Kegiatan;
+use App\Support\TridharmaData;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,11 +16,15 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class KegiatanController extends Controller
 {
+    use HandlesTridharmaQueries;
+    use HasTridharmaResponse;
+
     /**
      * Relasi yang selalu dimuat untuk mencegah N+1 query.
      */
@@ -31,14 +39,20 @@ class KegiatanController extends Controller
     /**
      * Helper format response JSON standar.
      */
-    private function respond(bool $success, int $code, string $message, mixed $data = null): JsonResponse
+    private function respond(bool $success, int $code, string $message, mixed $data = null, ?array $meta = null): JsonResponse
     {
-        return response()->json([
+        $payload = [
             'success' => $success,
             'code' => $code,
             'message' => $message,
             'data' => $data,
-        ], $code);
+        ];
+
+        if ($meta !== null) {
+            $payload['meta'] = $meta;
+        }
+
+        return response()->json($payload, $code);
     }
 
     /**
@@ -53,6 +67,8 @@ class KegiatanController extends Controller
             'id_jenis_kegiatan' => [...$req, 'integer', Rule::exists('jenis_kegiatan', 'id_jenis_kegiatan')],
             'judul_kegiatan' => [...$req, 'string', 'max:255'],
             'lokasi_kegiatan' => ['nullable', 'string', 'max:255'],
+            'afiliasi' => ['nullable', 'string', 'max:255'],
+            'jenis_skim' => ['nullable', 'string', 'max:255'],
             'tahun_usulan' => ['nullable', 'integer', 'digits:4'],
             'tahun_kegiatan' => ['nullable', 'integer', 'digits:4'],
             'tahun_pelaksanaan' => ['nullable', 'integer', 'digits:4'],
@@ -76,10 +92,46 @@ class KegiatanController extends Controller
             'pendanaan' => ['sometimes', 'array'],
             'pendanaan.*.sumber_dana' => ['required_with:pendanaan', 'string', 'max:255'],
             'pendanaan.*.jumlah_dana' => ['required_with:pendanaan', 'numeric', 'min:0'],
-            'pendanaan.*.tahun_pendanaan' => ['required_with:pendanaan', 'integer', 'digits:4'],
+            'pendanaan.*.tahun_pendanaan' => ['nullable', 'integer', 'digits:4'],
+            'pendanaan.*.tahun' => ['nullable', 'integer', 'digits:4'],
+            'pendanaan.*.tingkat_dana' => ['nullable', Rule::in(config('tridharma.pendanaan.tingkat', []))],
+            'pendanaan.*.jenis_kegiatan' => ['nullable', 'string', 'max:100'],
             'pendanaan.*.jenis_pendanaan' => ['nullable', 'string', 'max:100'],
+            'pendanaan.*.bukti_dokumen' => ['nullable', 'string', 'max:2048'],
             'pendanaan.*.keterangan' => ['nullable', 'string'],
+            'id_prodi' => ['nullable', 'integer', 'min:1'],
+            'tahun' => ['nullable', 'integer', 'digits:4'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'is_simulation' => ['nullable', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), ['true', 'false', '1', '0'], true)) {
+                    $fail(' is_simulation harus true atau false.');
+                }
+            }],
         ];
+    }
+
+    /**
+     * Terima nama field lama dan baru; normalisasi sebelum validasi.
+     *
+     * @return array<string, mixed>
+     */
+    private function requestData(Request $request): array
+    {
+        $input = $request->all();
+
+        foreach ($input['pendanaan'] ?? [] as $index => $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            if (! isset($item['tahun_pendanaan']) && isset($item['tahun'])) {
+                $input['pendanaan'][$index]['tahun_pendanaan'] = $item['tahun'];
+            }
+            if (isset($item['tingkat_dana']) && is_string($item['tingkat_dana'])) {
+                $input['pendanaan'][$index]['tingkat_dana'] = mb_strtolower($item['tingkat_dana']);
+            }
+        }
+
+        return $input;
     }
 
     /**
@@ -89,9 +141,18 @@ class KegiatanController extends Controller
     {
         $query = $this->filteredQuery($request)->with($this->relations);
 
-        $kegiatan = $query->latest()->paginate($request->integer('per_page', 10));
+        $kegiatan = $this->transformPaginator(
+            $this->paginateForApi($query->latest(), $request),
+            fn (Kegiatan $item) => TridharmaData::presentKegiatan($item),
+        );
 
-        return $this->respond(true, 200, 'Data kegiatan berhasil diambil.', $kegiatan);
+        return $this->respond(
+            true,
+            200,
+            'Data kegiatan berhasil diambil.',
+            $kegiatan,
+            $this->metaForPagination($kegiatan, $request),
+        );
     }
 
     /**
@@ -138,6 +199,19 @@ class KegiatanController extends Controller
             $query->whereHas('anggota', fn ($q) => $q->where('id_dosen', $idDosen));
         }
 
+        // Filter program studi melalui dosen anggota (kontrak API Akreditasi)
+        $this->applyProdiFilter($query, $request, 'anggota.dosen');
+
+        // Filter tahun tunggal yang mencakup tahun usulan/kegiatan/pelaksanaan
+        if ($request->filled('tahun')) {
+            $tahun = (int) $request->query('tahun');
+            $query->where(function ($q) use ($tahun) {
+                $q->where('tahun_usulan', $tahun)
+                    ->orWhere('tahun_kegiatan', $tahun)
+                    ->orWhere('tahun_pelaksanaan', $tahun);
+            });
+        }
+
         // Filter berdasarkan jenis kegiatan, tahun, dan status
         foreach (['id_jenis_kegiatan', 'tahun_usulan', 'tahun_kegiatan', 'tahun_pelaksanaan', 'status_kegiatan'] as $filter) {
             if ($request->filled($filter)) {
@@ -149,11 +223,47 @@ class KegiatanController extends Controller
     }
 
     /**
+     * Normalisasi payload pendanaan agar field integrasi Akreditasi terisi.
+     *
+     * @param array<int, array<string, mixed>> $items
+     * @return array<int, array<string, mixed>>
+     */
+    private function normalizePendanaan(array $items, Kegiatan $kegiatan): array
+    {
+        $namaJenisKegiatan = $kegiatan->jenisKegiatan?->nama_jenis_kegiatan;
+        $tahunInduk = $kegiatan->tahun_kegiatan
+            ?: $kegiatan->tahun_pelaksanaan
+            ?: $kegiatan->tahun_usulan
+            ?: now()->year;
+
+        return array_map(function (array $item) use ($namaJenisKegiatan, $tahunInduk) {
+            $tahun = $item['tahun'] ?? $item['tahun_pendanaan'] ?? $tahunInduk;
+            $item['tahun'] = (int) $tahun;
+            $item['tahun_pendanaan'] = (int) $tahun;
+
+            $item['tingkat_dana'] = TridharmaData::normalizeTingkatDana(
+                $item['tingkat_dana'] ?? $item['jenis_pendanaan'] ?? null,
+            );
+
+            $jenisLegacy = mb_strtolower(trim((string) ($item['jenis_pendanaan'] ?? '')));
+            $item['jenis_kegiatan'] = $item['jenis_kegiatan'] ?? null;
+
+            if (empty($item['jenis_kegiatan'])) {
+                $item['jenis_kegiatan'] = in_array($jenisLegacy, ['penelitian', 'pkm', 'pengabdian'], true)
+                    ? $item['jenis_pendanaan']
+                    : $namaJenisKegiatan;
+            }
+
+            return $item;
+        }, $items);
+    }
+
+    /**
      * Tambah data kegiatan baru beserta nested anggota dan pendanaan.
      */
     public function store(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), $this->rules());
+        $validator = Validator::make($this->requestData($request), $this->rules());
 
         if ($validator->fails()) {
             return $this->respond(false, 422, 'Validasi gagal.', $validator->errors());
@@ -166,6 +276,7 @@ class KegiatanController extends Controller
                 $kegiatan = Kegiatan::create(
                     collect($validated)->except(['anggota', 'pendanaan'])->toArray()
                 );
+                $kegiatan->load('jenisKegiatan');
 
                 if (! empty($validated['anggota'])) {
                     // Normalisasi jenis_anggota ke lowercase
@@ -181,7 +292,9 @@ class KegiatanController extends Controller
                 }
 
                 if (! empty($validated['pendanaan'])) {
-                    $kegiatan->pendanaanKegiatan()->createMany($validated['pendanaan']);
+                    $kegiatan->pendanaanKegiatan()->createMany(
+                        $this->normalizePendanaan($validated['pendanaan'], $kegiatan),
+                    );
                 }
 
                 return $kegiatan;
@@ -190,7 +303,7 @@ class KegiatanController extends Controller
             return $this->respond(false, 500, 'Gagal menyimpan data kegiatan: '.$e->getMessage());
         }
 
-        return $this->respond(true, 201, 'Data kegiatan berhasil ditambahkan.', $kegiatan->load($this->relations));
+        return $this->respond(true, 201, 'Data kegiatan berhasil ditambahkan.', TridharmaData::presentKegiatan($kegiatan->load($this->relations)));
     }
 
     /**
@@ -204,7 +317,7 @@ class KegiatanController extends Controller
             return $this->respond(false, 404, 'Data kegiatan tidak ditemukan.');
         }
 
-        return $this->respond(true, 200, 'Detail kegiatan berhasil diambil.', $kegiatan);
+        return $this->respond(true, 200, 'Detail kegiatan berhasil diambil.', TridharmaData::presentKegiatan($kegiatan));
     }
 
     /**
@@ -218,7 +331,7 @@ class KegiatanController extends Controller
             return $this->respond(false, 404, 'Data kegiatan tidak ditemukan.');
         }
 
-        $validator = Validator::make($request->all(), $this->rules(true));
+        $validator = Validator::make($this->requestData($request), $this->rules(true));
 
         if ($validator->fails()) {
             return $this->respond(false, 422, 'Validasi gagal.', $validator->errors());
@@ -231,6 +344,7 @@ class KegiatanController extends Controller
                 $kegiatan->update(
                     collect($validated)->except(['anggota', 'pendanaan'])->toArray()
                 );
+                $kegiatan->load('jenisKegiatan');
 
                 if (array_key_exists('anggota', $validated)) {
                     $kegiatan->anggotaKegiatan()->delete();
@@ -250,7 +364,9 @@ class KegiatanController extends Controller
                 if (array_key_exists('pendanaan', $validated)) {
                     $kegiatan->pendanaanKegiatan()->delete();
                     if (! empty($validated['pendanaan'])) {
-                        $kegiatan->pendanaanKegiatan()->createMany($validated['pendanaan']);
+                        $kegiatan->pendanaanKegiatan()->createMany(
+                            $this->normalizePendanaan($validated['pendanaan'], $kegiatan),
+                        );
                     }
                 }
             });
@@ -258,7 +374,129 @@ class KegiatanController extends Controller
             return $this->respond(false, 500, 'Gagal memperbarui data kegiatan: '.$e->getMessage());
         }
 
-        return $this->respond(true, 200, 'Data kegiatan berhasil diperbarui.', $kegiatan->fresh($this->relations));
+        return $this->respond(true, 200, 'Data kegiatan berhasil diperbarui.', TridharmaData::presentKegiatan($kegiatan->fresh($this->relations)));
+    }
+
+    /**
+     * Mengubah parameter URL menjadi nama jenis kegiatan.
+     */
+    private function resolveJenisKegiatan(string $jenis): ?string
+    {
+        return match (strtolower($jenis)) {
+            'penelitian' => 'Penelitian',
+            'pkm' => 'PkM',
+            default => null,
+        };
+    }
+
+    /**
+     * Import data Penelitian atau PkM dari Excel/CSV.
+     */
+    public function importExcel(
+        Request $request,
+        string $jenis
+    ): JsonResponse {
+        $namaJenis = $this->resolveJenisKegiatan($jenis);
+
+        if (! $namaJenis) {
+            return $this->respond(
+                false,
+                404,
+                'Jenis kegiatan tidak valid.'
+            );
+        }
+
+        $validator = Validator::make($request->all(), [
+            'file' => [
+                'required',
+                'file',
+                'mimes:xlsx,xls,csv,txt',
+                'max:5120',
+            ],
+        ]);
+
+        if ($validator->fails()) {
+            return $this->respond(
+                false,
+                422,
+                'Validasi file gagal.',
+                $validator->errors()
+            );
+        }
+
+        try {
+            Excel::import(
+                new KegiatanImport($namaJenis),
+                $request->file('file')
+            );
+
+            return $this->respond(
+                true,
+                200,
+                "Data {$namaJenis} berhasil diimpor."
+            );
+        } catch (ValidationException $e) {
+            return $this->respond(
+                false,
+                422,
+                'Validasi data Excel gagal.',
+                $e->errors()
+            );
+        } catch (\Throwable $e) {
+            report($e);
+
+            return $this->respond(
+                false,
+                500,
+                'Gagal mengimpor data: '.$e->getMessage()
+            );
+        }
+    }
+
+    /**
+     * Export data Penelitian atau PkM ke Excel.
+     */
+    public function exportExcel(
+        string $jenis
+    ): BinaryFileResponse|JsonResponse {
+        $namaJenis = $this->resolveJenisKegiatan($jenis);
+
+        if (! $namaJenis) {
+            return $this->respond(
+                false,
+                404,
+                'Jenis kegiatan tidak valid.'
+            );
+        }
+
+        $namaFile = strtolower($jenis).'_'.now()->format('Ymd_His').'.xlsx';
+
+        return Excel::download(
+            new KegiatanExport($namaJenis),
+            $namaFile
+        );
+    }
+
+    /**
+     * Download template kosong untuk import Penelitian atau PkM.
+     */
+    public function templateExcel(
+        string $jenis
+    ): BinaryFileResponse|JsonResponse {
+        $namaJenis = $this->resolveJenisKegiatan($jenis);
+
+        if (! $namaJenis) {
+            return $this->respond(
+                false,
+                404,
+                'Jenis kegiatan tidak valid.'
+            );
+        }
+
+        return Excel::download(
+            new KegiatanExport($namaJenis, true),
+            strtolower($jenis).'_template.xlsx'
+        );
     }
 
     /**

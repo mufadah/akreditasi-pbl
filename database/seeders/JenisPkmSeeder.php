@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\JenisPkm;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Schema;
 
 class JenisPkmSeeder extends Seeder
 {
@@ -12,7 +13,7 @@ class JenisPkmSeeder extends Seeder
      */
     public function run(): void
     {
-        if (! \Illuminate\Support\Facades\Schema::hasTable('jenis_pkm')) {
+        if (! Schema::hasTable('jenis_pkm')) {
             return;
         }
 

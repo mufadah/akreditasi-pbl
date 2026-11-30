@@ -3,20 +3,28 @@
 namespace App\Http\Controllers\Api;
 
 use App\Exports\LuaranExport;
+use App\Http\Concerns\HandlesTridharmaQueries;
+use App\Http\Concerns\HasTridharmaResponse;
 use App\Http\Controllers\Controller;
+use App\Imports\LuaranImport;
 use App\Models\JenisLuaran;
 use App\Models\Luaran;
+use App\Support\TridharmaData;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class LuaranController extends Controller
 {
+    use HandlesTridharmaQueries;
+    use HasTridharmaResponse;
+
     /**
      * Pemetaan kategori ala SINTA ke kata kunci nama jenis luaran.
      *
@@ -38,17 +46,38 @@ class LuaranController extends Controller
     /**
      * Helper format response JSON standar.
      */
-    private function respond(bool $success, int $code, string $message, mixed $data = null): JsonResponse
+    private function respond(bool $success, int $code, string $message, mixed $data = null, ?array $meta = null): JsonResponse
     {
-        return response()->json(
-            [
-                'success' => $success,
-                'code' => $code,
-                'message' => $message,
-                'data' => $data,
-            ],
-            $code,
-        );
+        $payload = [
+            'success' => $success,
+            'code' => $code,
+            'message' => $message,
+            'data' => $data,
+        ];
+
+        if ($meta !== null) {
+            $payload['meta'] = $meta;
+        }
+
+        return response()->json($payload, $code);
+    }
+
+    /**
+     * Normalisasi nilai enum kanonik sebelum validasi.
+     *
+     * @return array<string, mixed>
+     */
+    private function requestData(Request $request): array
+    {
+        $input = $request->all();
+
+        foreach (['kategori_publikasi', 'kategori_hki', 'status_hki'] as $field) {
+            if (isset($input[$field]) && is_string($input[$field])) {
+                $input[$field] = mb_strtolower($input[$field]);
+            }
+        }
+
+        return $input;
     }
 
     /**
@@ -62,6 +91,14 @@ class LuaranController extends Controller
             'id_kegiatan' => ['nullable', 'integer', Rule::exists('kegiatan', 'id_kegiatan')],
             'id_dosen' => [...$req, 'integer', Rule::exists('dosen', 'id_dosen')->whereNull('deleted_at')],
             'id_jenis_luaran' => [...$req, 'integer', Rule::exists('jenis_luaran', 'id_jenis_luaran')],
+            'id_prodi' => ['nullable', 'integer', 'min:1'],
+            'tahun' => ['nullable', 'integer', 'digits:4'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'is_simulation' => ['nullable', function ($attribute, $value, $fail) {
+                if (! in_array(mb_strtolower((string) $value), ['true', 'false', '1', '0'], true)) {
+                    $fail(' is_simulation harus true atau false.');
+                }
+            }],
         ];
 
         // Cari jenis luaran terpilih
@@ -93,6 +130,7 @@ class LuaranController extends Controller
                 'nomor_edisi' => ['nullable', 'string', 'max:50'],
                 'halaman_jurnal' => ['nullable', 'string', 'min:1'],
                 'indeksasi' => ['nullable', 'string', 'max:100'],
+                'kategori_publikasi' => ['nullable', Rule::in(config('tridharma.publikasi.kategori', []))],
                 'tautan_jurnal' => ['nullable', 'url', 'max:2048'],
             ];
         } elseif (str_contains($namaJenis, 'prosiding')) {
@@ -107,7 +145,11 @@ class LuaranController extends Controller
                 'doi_prosiding' => ['nullable', 'string', 'max:255'],
                 'tautan_seminar' => ['nullable', 'url', 'max:2048'],
             ];
-        } elseif (str_contains($namaJenis, 'hki')) {
+        } elseif (str_contains($namaJenis, 'hki')
+            || str_contains($namaJenis, 'hak cipta')
+            || str_contains($namaJenis, 'paten')
+            || str_contains($namaJenis, 'desain industri')
+            || str_contains($namaJenis, 'produk teknologi')) {
             $conditionalRules = [
                 'judul_hak_cipta' => [...$req, 'string', 'max:255'],
                 'jenis_hki' => ['nullable', 'string', 'max:100'],
@@ -116,7 +158,8 @@ class LuaranController extends Controller
                 'tanggal_pendaftaran_hki' => ['nullable', 'date'],
                 'tanggal_terbit_sertifikat_hki' => ['nullable', 'date'],
                 'pemegang_hki' => ['nullable', 'string', 'max:255'],
-                'status_hki' => ['nullable', 'string', 'max:100'],
+                'kategori_hki' => ['nullable', Rule::in(config('tridharma.hki.kategori', []))],
+                'status_hki' => ['nullable', Rule::in(config('tridharma.hki.status', []))],
                 'tautan_hki' => ['nullable', 'url', 'max:2048'],
             ];
         } elseif (str_contains($namaJenis, 'produk')) {
@@ -152,12 +195,19 @@ class LuaranController extends Controller
             return $error;
         }
 
-        $luaran = $this->filteredQuery($request)
-            ->with($this->relations)
-            ->latest()
-            ->paginate($request->integer('per_page', 10));
+        $query = $this->filteredQuery($request)->with($this->relations)->latest();
+        $luaran = $this->transformPaginator(
+            $this->paginateForApi($query, $request),
+            fn (Luaran $item) => TridharmaData::presentLuaran($item),
+        );
 
-        return $this->respond(true, 200, 'Data luaran berhasil diambil.', $luaran);
+        return $this->respond(
+            true,
+            200,
+            'Data luaran berhasil diambil.',
+            $luaran,
+            $this->metaForPagination($luaran, $request),
+        );
     }
 
     /**
@@ -171,10 +221,103 @@ class LuaranController extends Controller
 
         $kategori = $request->filled('kategori') ? mb_strtolower((string) $request->query('kategori')) : null;
 
+        $filename = $kategori !== null
+            ? 'luaran-'.$kategori.'_'.now()->format('Ymd_His').'.xlsx'
+            : 'data-luaran.xlsx';
+
         return Excel::download(
             new LuaranExport($this->filteredQuery($request), $kategori),
-            'luaran'.($kategori ? '-'.$kategori : '').'_'.now()->format('Ymd_His').'.xlsx',
+            $filename,
         );
+    }
+
+    /**
+     * Kompatibilitas dengan nama method export sebelumnya.
+     */
+    public function exportExcel(Request $request): BinaryFileResponse|JsonResponse
+    {
+        return $this->export($request);
+    }
+
+    /**
+     * Import data luaran dari Excel dengan lima sheet.
+     *
+     * @OA\Post(
+     *     path="/api/luaran/import",
+     *     tags={"Luaran"},
+     *     summary="Import data luaran dari Excel",
+     *     security={{"bearerAuth":{}}},
+     *
+     *     @OA\RequestBody(
+     *         required=true,
+     *
+     *         @OA\MediaType(
+     *             mediaType="multipart/form-data",
+     *
+     *             @OA\Schema(
+     *
+     *                 @OA\Property(
+     *                     property="file",
+     *                     type="string",
+     *                     format="binary"
+     *                 )
+     *             )
+     *         )
+     *     ),
+     *
+     *     @OA\Response(response=200, description="Import berhasil."),
+     *     @OA\Response(response=422, description="Validasi gagal.")
+     * )
+     */
+    public function importExcel(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'file' => [
+                'required',
+                'file',
+                'mimes:xlsx,xls,csv',
+                'max:10240',
+            ],
+        ]);
+
+        if ($validator->fails()) {
+            return $this->respond(
+                false,
+                422,
+                'Validasi file gagal.',
+                $validator->errors()
+            );
+        }
+
+        try {
+            DB::transaction(function () use ($request): void {
+                Excel::import(
+                    new LuaranImport,
+                    $request->file('file')
+                );
+            });
+
+            return $this->respond(
+                true,
+                200,
+                'Data luaran berhasil diimport.'
+            );
+        } catch (ValidationException $e) {
+            return $this->respond(
+                false,
+                422,
+                'Import gagal. Periksa kembali data Excel.',
+                $e->errors()
+            );
+        } catch (\Throwable $e) {
+            report($e);
+
+            return $this->respond(
+                false,
+                500,
+                'Terjadi kesalahan saat mengimport data luaran.'
+            );
+        }
     }
 
     /**
@@ -244,6 +387,9 @@ class LuaranController extends Controller
             }
         }
 
+        // Filter program studi melalui dosen pemilik luaran
+        $this->applyProdiFilter($query, $request, 'dosen');
+
         // Batasi luaran ke kegiatan Penelitian atau PKM saat diminta client.
         if ($request->filled('jenis')) {
             $jenis = mb_strtolower((string) $request->query('jenis'));
@@ -260,7 +406,7 @@ class LuaranController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), $this->rules($request));
+        $validator = Validator::make($this->requestData($request), $this->rules($request));
 
         if ($validator->fails()) {
             return $this->respond(false, 422, 'Validasi gagal.', $validator->errors());
@@ -274,13 +420,13 @@ class LuaranController extends Controller
         $nomorSertifikat = $request->input('nomor_sertifikat_hki');
 
         $isDuplicate = false;
-        if (!empty($doi)) {
+        if (! empty($doi)) {
             $isDuplicate = Luaran::where('doi', $doi)->orWhere('doi_prosiding', $doi)->exists();
         }
-        if (!$isDuplicate && !empty($isbn)) {
+        if (! $isDuplicate && ! empty($isbn)) {
             $isDuplicate = Luaran::where('isbn', $isbn)->orWhere('isbn_prosiding', $isbn)->exists();
         }
-        if (!$isDuplicate && !empty($nomorSertifikat)) {
+        if (! $isDuplicate && ! empty($nomorSertifikat)) {
             $isDuplicate = Luaran::where('nomor_sertifikat_hki', $nomorSertifikat)->exists();
         }
 
@@ -293,10 +439,10 @@ class LuaranController extends Controller
                 return Luaran::create($validated);
             });
         } catch (\Throwable $e) {
-            return $this->respond(false, 500, 'Gagal menyimpan data luaran: ' . $e->getMessage());
+            return $this->respond(false, 500, 'Gagal menyimpan data luaran: '.$e->getMessage());
         }
 
-        return $this->respond(true, 201, 'Data luaran berhasil ditambahkan.', $luaran->load($this->relations));
+        return $this->respond(true, 201, 'Data luaran berhasil ditambahkan.', TridharmaData::presentLuaran($luaran->load($this->relations)));
     }
 
     /**
@@ -306,11 +452,11 @@ class LuaranController extends Controller
     {
         $luaran = Luaran::with($this->relations)->find($id);
 
-        if (!$luaran) {
+        if (! $luaran) {
             return $this->respond(false, 404, 'Data luaran tidak ditemukan.');
         }
 
-        return $this->respond(true, 200, 'Detail luaran berhasil diambil.', $luaran);
+        return $this->respond(true, 200, 'Detail luaran berhasil diambil.', TridharmaData::presentLuaran($luaran));
     }
 
     /**
@@ -320,11 +466,11 @@ class LuaranController extends Controller
     {
         $luaran = Luaran::find($id);
 
-        if (!$luaran) {
+        if (! $luaran) {
             return $this->respond(false, 404, 'Data luaran tidak ditemukan.');
         }
 
-        $validator = Validator::make($request->all(), $this->rules($request, true, $luaran));
+        $validator = Validator::make($this->requestData($request), $this->rules($request, true, $luaran));
 
         if ($validator->fails()) {
             return $this->respond(false, 422, 'Validasi gagal.', $validator->errors());
@@ -337,10 +483,10 @@ class LuaranController extends Controller
                 $luaran->update($validated);
             });
         } catch (\Throwable $e) {
-            return $this->respond(false, 500, 'Gagal memperbarui data luaran: ' . $e->getMessage());
+            return $this->respond(false, 500, 'Gagal memperbarui data luaran: '.$e->getMessage());
         }
 
-        return $this->respond(true, 200, 'Data luaran berhasil diperbarui.', $luaran->fresh($this->relations));
+        return $this->respond(true, 200, 'Data luaran berhasil diperbarui.', TridharmaData::presentLuaran($luaran->fresh($this->relations)));
     }
 
     /**
@@ -350,7 +496,7 @@ class LuaranController extends Controller
     {
         $luaran = Luaran::find($id);
 
-        if (!$luaran) {
+        if (! $luaran) {
             return $this->respond(false, 404, 'Data luaran tidak ditemukan.');
         }
 
@@ -362,7 +508,7 @@ class LuaranController extends Controller
         try {
             $luaran->delete();
         } catch (\Throwable $e) {
-            return $this->respond(false, 500, 'Gagal menghapus data luaran: ' . $e->getMessage());
+            return $this->respond(false, 500, 'Gagal menghapus data luaran: '.$e->getMessage());
         }
 
         return $this->respond(true, 200, 'Data luaran berhasil dihapus.');

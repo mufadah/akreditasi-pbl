@@ -13,6 +13,7 @@ class Evidence extends Model
     protected $primaryKey = 'id_evidence';
 
     protected $fillable = [
+        'judul_file',       // kolom opsional lama, dipertahankan untuk kompatibilitas
         'id_kerjasama',
         'id_kerja_sama',
         'id_sertifikasi',
@@ -22,18 +23,50 @@ class Evidence extends Model
         'id_pkm',
         'tipe_entitas',
         'id_entitas',
-        'kode_indikator',
         'jenis_dokumen',
-        'nama_file',
+        'nama_file',        // nama/judul dokumen (teks yang diisi pengguna)
         'path_file',
-        'url_drive',
-        'url_evidence',
+        'url_drive',        // tautan bukti (URL)
+        'url_evidence',     // alias tautan bukti (URL)
         'tanggal_upload',
         'status_validasi',
         'catatan_validasi',
         'divalidasi_oleh',
         'tanggal_validasi',
     ];
+
+    /**
+     * Accessor: nama_file mengembalikan nama dokumen teks.
+     * Untuk data lama yang masih menyimpan URL di nama_file,
+     * kembalikan nilai apa adanya agar tidak merusak data.
+     */
+    public function getNamaFileAttribute($value): ?string
+    {
+        return $value;
+    }
+
+    /**
+     * Accessor: url_drive mengembalikan tautan bukti.
+     * Fallback ke url_evidence, lalu ke nama_file jika berupa URL (data lama).
+     */
+    public function getUrlDriveAttribute($value): ?string
+    {
+        if (! empty($value)) {
+            return $value;
+        }
+
+        if (! empty($this->attributes['url_evidence'])) {
+            return $this->attributes['url_evidence'];
+        }
+
+        // Kompatibilitas data lama: nama_file mungkin berisi URL
+        $namaFile = $this->attributes['nama_file'] ?? null;
+        if (! empty($namaFile) && filter_var($namaFile, FILTER_VALIDATE_URL)) {
+            return $namaFile;
+        }
+
+        return null;
+    }
 
     public function kegiatan(): BelongsTo
     {

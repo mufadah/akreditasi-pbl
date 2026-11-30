@@ -42,7 +42,7 @@ class SyncSwaggerFromPostman extends Command
         'Aktivitas Kerja Sama' => 'Endpoint API Pelaksanaan & Aktivitas Implementasi Kerja Sama',
         'Evidence' => 'Endpoint API Repository Dokumen, Berkas Fisik, Link Drive & Validasi Kaprodi',
         'Validasi Mahasiswa' => 'Endpoint API Validasi Keabsahan NIM Mahasiswa (Integrasi Sistem K1)',
-        'Statistik' => 'Endpoint API Statistik, Agregasi, Rasio Dosen-Mahasiswa & Dashboard LAM',
+        'Statistik' => 'Endpoint API Statistik, Agregasi, Rasio Dosen-Mahasiswa, Dashboard LAM & Ringkasan Tridharma (kontrak API Akreditasi)',
         'Sertifikasi' => 'Fitur 9: Pengelolaan Data Sertifikasi Pendidik & Kompetensi Profesi',
         'Assessment & Gap Analysis' => 'Fitur 12: Kalkulasi Gap Analysis & Evaluasi Rubrik LAM K3',
         'Konfigurasi Metrik' => 'Fitur 13: Pemetaan Indikator K3 dan Rumus Formula Metrik K2',
@@ -124,6 +124,180 @@ class SyncSwaggerFromPostman extends Command
                             'errors' => ['type' => 'object'],
                         ],
                     ],
+                    'TridharmaPagination' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'current_page' => ['type' => 'integer', 'example' => 1],
+                            'per_page' => ['type' => 'integer', 'example' => 10],
+                            'total' => ['type' => 'integer', 'example' => 25],
+                            'last_page' => ['type' => 'integer', 'example' => 3],
+                            'from' => ['type' => 'integer', 'example' => 1],
+                            'to' => ['type' => 'integer', 'example' => 10],
+                            'has_more' => ['type' => 'boolean', 'example' => true],
+                        ],
+                    ],
+                    'TridharmaSummaryMeta' => [
+                        'type' => 'object',
+                        'description' => 'Meta kontrak API Akreditasi. is_simulation selalu false pada data produksi.',
+                        'properties' => [
+                            'pagination' => ['nullable' => true, 'example' => null, 'description' => 'Selalu null pada endpoint ringkasan.'],
+                            'filters' => [
+                                'type' => 'object',
+                                'example' => ['id_prodi' => 1, 'tahun' => 2025],
+                                'description' => 'Filter yang benar-benar dikirim klien.',
+                            ],
+                            'is_simulation' => ['type' => 'boolean', 'example' => false],
+                            'source' => ['type' => 'string', 'enum' => ['unified', 'legacy_fallback'], 'example' => 'unified'],
+                            'id_prodi' => [
+                                'description' => 'Filter prodi yang dipakai (integer atau teks).',
+                                'oneOf' => [
+                                    ['type' => 'integer', 'example' => 1],
+                                    ['type' => 'string', 'example' => 'Teknologi Rekayasa Komputer'],
+                                ],
+                                'nullable' => true,
+                            ],
+                            'tahun' => ['type' => 'integer', 'nullable' => true, 'example' => 2025],
+                            'endpoint_alias' => ['type' => 'string', 'example' => '/api/tridharma-summary'],
+                        ],
+                    ],
+                    'TridharmaSummaryResponse' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'success' => ['type' => 'boolean', 'example' => true],
+                            'code' => ['type' => 'integer', 'example' => 200],
+                            'message' => ['type' => 'string', 'example' => 'Ringkasan kegiatan Tridharma berhasil dihitung.'],
+                            'data' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'filter_tahun' => ['type' => 'integer', 'nullable' => true, 'example' => 2025],
+                                    'filter_id_prodi' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                                    'kegiatan' => ['type' => 'object', 'description' => 'Total penelitian dan PkM beserta statusnya.'],
+                                    'dosen' => ['type' => 'object', 'properties' => ['total' => ['type' => 'integer', 'example' => 25]]],
+                                    'luaran' => ['type' => 'object'],
+                                    'hibah' => ['type' => 'object'],
+                                    'kerja_sama' => ['type' => 'object'],
+                                    'penelitian' => ['type' => 'object', 'description' => 'Kompatibilitas respons lama.'],
+                                    'pkm' => ['type' => 'object', 'description' => 'Kompatibilitas respons lama.'],
+                                    'publikasi' => ['type' => 'object'],
+                                    'hki' => ['type' => 'object'],
+                                    'kerjasama_dudika_aktif' => ['type' => 'integer', 'example' => 4],
+                                    'grand_total' => ['type' => 'integer', 'example' => 120],
+                                ],
+                            ],
+                            'meta' => ['$ref' => '#/components/schemas/TridharmaSummaryMeta'],
+                        ],
+                    ],
+                    'TridharmaListMeta' => [
+                        'type' => 'object',
+                        'description' => 'Field pagination juga tersedia di root meta untuk klien lama.',
+                        'properties' => [
+                            'current_page' => ['type' => 'integer', 'example' => 1],
+                            'per_page' => ['type' => 'integer', 'example' => 10],
+                            'total' => ['type' => 'integer', 'example' => 25],
+                            'last_page' => ['type' => 'integer', 'example' => 3],
+                            'from' => ['type' => 'integer', 'example' => 1],
+                            'to' => ['type' => 'integer', 'example' => 10],
+                            'has_more' => ['type' => 'boolean', 'example' => true],
+                            'pagination' => ['$ref' => '#/components/schemas/TridharmaPagination'],
+                            'filters' => ['type' => 'object', 'example' => ['id_prodi' => 1, 'tahun' => 2025]],
+                            'is_simulation' => ['type' => 'boolean', 'example' => false],
+                        ],
+                    ],
+                    'TridharmaListResponse' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'success' => ['type' => 'boolean', 'example' => true],
+                            'code' => ['type' => 'integer', 'example' => 200],
+                            'message' => ['type' => 'string', 'example' => 'Data berhasil diambil.'],
+                            'data' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'current_page' => ['type' => 'integer', 'example' => 1],
+                                    'per_page' => ['type' => 'integer', 'example' => 10],
+                                    'total' => ['type' => 'integer', 'example' => 25],
+                                    'data' => ['type' => 'array', 'items' => ['type' => 'object']],
+                                ],
+                            ],
+                            'meta' => ['$ref' => '#/components/schemas/TridharmaListMeta'],
+                        ],
+                    ],
+                    'TridharmaEvidenceSubmissionRequest' => [
+                        'type' => 'object',
+                        'required' => ['jenis', 'data', 'evidence'],
+                        'description' => 'Assumsi kontrak: `data` adalah payload persis yang diterima endpoint POST induk yang dipilih; `evidence` adalah metadata tautan bukti (bukan upload file).',
+                        'properties' => [
+                            'jenis' => [
+                                'type' => 'string',
+                                'enum' => ['kegiatan', 'luaran', 'kerja_sama'],
+                                'example' => 'kegiatan',
+                                'description' => 'Entitas induk yang dibuat. Untuk penelitian/PkM gunakan `kegiatan` dengan `id_jenis_kegiatan` yang sesuai.',
+                            ],
+                            'data' => [
+                                'type' => 'object',
+                                'description' => 'Payload POST /api/kegiatan, /api/luaran, atau /api/kerja-sama sesuai `jenis`.',
+                                'example' => [
+                                    'id_jenis_kegiatan' => 1,
+                                    'judul_kegiatan' => 'Penelitian Terapan 2026',
+                                    'tahun_kegiatan' => 2026,
+                                    'status_kegiatan' => 'Selesai',
+                                ],
+                            ],
+                            'evidence' => [
+                                'type' => 'object',
+                                'required' => ['nama_file', 'jenis_dokumen', 'url_drive'],
+                                'properties' => [
+                                    'nama_file' => ['type' => 'string', 'maxLength' => 255, 'example' => 'Laporan Akhir Penelitian'],
+                                    'jenis_dokumen' => ['type' => 'string', 'maxLength' => 255, 'example' => 'Laporan Akhir'],
+                                    'url_drive' => ['type' => 'string', 'format' => 'uri', 'maxLength' => 2048, 'example' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view'],
+                                    'tanggal_upload' => ['type' => 'string', 'format' => 'date', 'nullable' => true, 'example' => '2026-11-30'],
+                                ],
+                            ],
+                            'konfirmasi_lanjut' => [
+                                'type' => 'boolean',
+                                'default' => false,
+                                'description' => 'Set true jika tautan evidence sudah pernah dipakai dan tetap ingin disimpan.',
+                            ],
+                            'is_simulation' => ['type' => 'boolean', 'default' => false, 'description' => 'Flag pelaporan; tidak mengubah data yang disimpan.'],
+                        ],
+                    ],
+                    'TridharmaEvidenceSubmissionResponse' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'success' => ['type' => 'boolean', 'example' => true],
+                            'code' => ['type' => 'integer', 'example' => 201],
+                            'message' => ['type' => 'string', 'example' => 'Data kegiatan beserta evidence berhasil disimpan.'],
+                            'data' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'jenis' => ['type' => 'string', 'enum' => ['kegiatan', 'luaran', 'kerja_sama'], 'example' => 'kegiatan'],
+                                    'id_kegiatan' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                                    'id_luaran' => ['type' => 'integer', 'nullable' => true, 'example' => null],
+                                    'id_kerja_sama' => ['type' => 'integer', 'nullable' => true, 'example' => null],
+                                    'kegiatan' => ['type' => 'object', 'nullable' => true],
+                                    'luaran' => ['type' => 'object', 'nullable' => true],
+                                    'kerja_sama' => ['type' => 'object', 'nullable' => true],
+                                    'evidence' => [
+                                        'type' => 'object',
+                                        'properties' => [
+                                            'id_evidence' => ['type' => 'integer', 'example' => 1],
+                                            'nama_file' => ['type' => 'string', 'example' => 'Laporan Akhir Penelitian'],
+                                            'url_drive' => ['type' => 'string', 'format' => 'uri', 'example' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view'],
+                                            'status_validasi' => ['type' => 'string', 'example' => 'Menunggu Validasi'],
+                                        ],
+                                    ],
+                                    'evidence_url' => ['type' => 'string', 'format' => 'uri', 'example' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view'],
+                                ],
+                            ],
+                            'meta' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'is_simulation' => ['type' => 'boolean', 'example' => false],
+                                    'entity' => ['type' => 'string', 'example' => 'kegiatan'],
+                                    'rolled_back' => ['type' => 'boolean', 'example' => false, 'description' => 'Hanya true pada respons gagal ketika transaksi dibatalkan.'],
+                                ],
+                            ],
+                        ],
+                    ],
                 ],
             ],
         ];
@@ -135,6 +309,9 @@ class SyncSwaggerFromPostman extends Command
 
         // Hapus endpoint auth bawaan Postman agar digantikan secara presisi oleh endpoint SSO live K1
         unset($paths['/api/login'], $paths['/api/register'], $paths['/api/me'], $paths['/api/logout']);
+
+        // Hapus endpoint evidence bawaan Postman agar digantikan secara presisi oleh rute resmi
+        unset($paths['/api/evidence'], $paths['/api/evidence/{id}'], $paths['/api/evidence/{id}/download'], $paths['/api/evidence/{id}/validasi'], $paths['/api/evidence/{id}/ganti-link']);
 
         // Tambahkan rute fitur lanjutan (Auth SSO K1, Sertifikasi, Reminder, Gap Analysis, Konfigurasi Metrik, Notifikasi & Audit)
         $suppPaths = $this->getSupplementaryPaths();
@@ -152,6 +329,7 @@ class SyncSwaggerFromPostman extends Command
 
         $this->addKerjaSamaResponseExamples($paths);
         $this->applyDosenDocumentation($paths);
+        $this->applyTridharmaContractDocumentation($paths);
 
         $openapi['tags'] = array_map(function ($t) {
             return [
@@ -315,6 +493,269 @@ class SyncSwaggerFromPostman extends Command
                 ],
             ];
         }
+    }
+
+    /**
+     * Dokumentasi untuk kontrak API Akreditasi yang dipakai lembar prodi K3.
+     *
+     * @param  array<string, array<string, mixed>>  $paths
+     */
+    private function applyTridharmaContractDocumentation(array &$paths): void
+    {
+        $summaryDescription = "Ringkasan Tridharma untuk lembar akreditasi prodi (K3).\n\n"
+            ."**Alias yang setara:** `GET /api/tridharma-summary`, `GET /api/v1/tridharma-summary`, dan `GET /api/v1/tridharma/summary`.\n\n"
+            ."**Filter:** `id_prodi` (ID numerik atau teks prodi), `tahun` (4 digit), `page`, `per_page` (maks. 100), dan `is_simulation`.\n\n"
+            ."Respons memakai envelope standar dengan `meta.filters` berisi filter yang dikirim, `meta.source` (`unified` atau `legacy_fallback`), dan `meta.is_simulation = false` untuk data produksi. Seluruh angka dihitung dari data nyata, bukan simulasi.\n\n"
+            .'Memerlukan JWT dengan role ADMINISTRATOR, KAPRODI, DOSEN, atau ASESOR.';
+
+        $summaryParameters = [
+            $this->queryParameter('id_prodi', ['type' => 'string', 'example' => '1'], 'Filter program studi: ID numerik atau teks prodi pada data lama.'),
+            $this->queryParameter('tahun', ['type' => 'integer', 'example' => 2025], 'Filter tahun kegiatan/luaran (4 digit).'),
+            $this->queryParameter('page', ['type' => 'integer', 'default' => 1, 'minimum' => 1], 'Nomor halaman.'),
+            $this->queryParameter('per_page', ['type' => 'integer', 'default' => 10, 'minimum' => 1, 'maximum' => 100], 'Jumlah data per halaman.'),
+            $this->queryParameter('is_simulation', ['type' => 'boolean', 'default' => false], 'Flag simulasi; data produksi selalu false.'),
+        ];
+
+        $summaryExample = [
+            'success' => true,
+            'code' => 200,
+            'message' => 'Ringkasan kegiatan Tridharma berhasil dihitung.',
+            'data' => [
+                'filter_tahun' => 2025,
+                'filter_id_prodi' => 1,
+                'kegiatan' => [
+                    'total' => 30,
+                    'penelitian' => ['total' => 20, 'by_status' => ['berjalan' => 12, 'selesai' => 6, 'usulan' => 2, 'lainnya' => 0]],
+                    'pkm' => ['total' => 10, 'by_status' => ['berjalan' => 6, 'selesai' => 3, 'usulan' => 1, 'lainnya' => 0]],
+                ],
+                'dosen' => ['total' => 25],
+                'luaran' => ['total' => 45, 'by_jenis' => []],
+                'hibah' => ['total' => 12, 'by_tingkat' => []],
+                'kerja_sama' => ['total' => 8, 'aktif' => 4, 'by_kategori' => []],
+                'penelitian' => [
+                    'total' => 20,
+                    'total_kegiatan' => 20,
+                    'melibatkan_mahasiswa' => 15,
+                    'hibah_nasional_bima' => 3,
+                    'hibah_internal_polines' => 2,
+                    'mandiri' => 15,
+                ],
+                'pkm' => [
+                    'total' => 10,
+                    'total_kegiatan' => 10,
+                    'melibatkan_mahasiswa' => 8,
+                    'hibah_pkm_nasional' => 2,
+                    'hibah_internal' => 1,
+                    'mandiri' => 7,
+                ],
+                'publikasi' => [
+                    'total' => 30,
+                    'jurnal_internasional_scopus' => 5,
+                    'jurnal_nasional_sinta' => 12,
+                    'prosiding_seminar_ieee' => 3,
+                    'buku_isbn' => 4,
+                ],
+                'hki' => ['total' => 7, 'paten_terdaftar' => 2, 'hak_cipta_program_komputer' => 4],
+                'kerjasama_dudika_aktif' => 4,
+                'grand_total' => 85,
+            ],
+            'meta' => [
+                'pagination' => null,
+                'filters' => ['id_prodi' => 1, 'tahun' => 2025],
+                'is_simulation' => false,
+                'source' => 'unified',
+                'id_prodi' => 1,
+                'tahun' => 2025,
+                'endpoint_alias' => '/api/tridharma-summary',
+            ],
+        ];
+
+        $summaryOperations = [
+            '/api/tridharma-summary' => ['getTridharmaSummary', 'Ringkasan Tridharma (kontrak API Akreditasi)'],
+            '/api/v1/tridharma-summary' => ['getTridharmaSummaryV1Alias', 'Ringkasan Tridharma — alias v1'],
+            '/api/v1/tridharma/summary' => ['getTridharmaSummaryLegacy', 'Ringkasan Tridharma — path lama'],
+        ];
+
+        foreach ($summaryOperations as $path => [$operationId, $summary]) {
+            $paths[$path]['get'] = [
+                'tags' => ['Statistik'],
+                'summary' => $summary,
+                'description' => $summaryDescription,
+                'operationId' => $operationId,
+                'security' => [['bearerAuth' => []]],
+                'parameters' => $summaryParameters,
+                'responses' => [
+                    '200' => [
+                        'description' => 'Ringkasan kegiatan Tridharma berhasil dihitung.',
+                        'content' => [
+                            'application/json' => [
+                                'schema' => ['$ref' => '#/components/schemas/TridharmaSummaryResponse'],
+                                'example' => $summaryExample,
+                            ],
+                        ],
+                    ],
+                    '401' => ['description' => 'Unauthenticated: Token JWT tidak valid atau sesi berakhir.'],
+                    '403' => ['description' => 'Forbidden: role tidak diizinkan mengakses ringkasan.'],
+                    '422' => [
+                        'description' => 'Validasi gagal: tahun harus 4 digit, page/per_page harus positif, is_simulation harus boolean.',
+                        'content' => [
+                            'application/json' => [
+                                'schema' => ['$ref' => '#/components/schemas/ValidationErrorResponse'],
+                            ],
+                        ],
+                    ],
+                ],
+            ];
+        }
+
+        $listParameters = [
+            $this->queryParameter('id_prodi', ['type' => 'string', 'example' => '1'], 'Filter program studi melalui dosen anggota/terkait (ID numerik atau teks prodi).'),
+            $this->queryParameter('tahun', ['type' => 'integer', 'example' => 2025], 'Filter tahun (4 digit).'),
+            $this->queryParameter('page', ['type' => 'integer', 'default' => 1, 'minimum' => 1], 'Nomor halaman.'),
+            $this->queryParameter('per_page', ['type' => 'integer', 'default' => 10, 'minimum' => 1, 'maximum' => 10000], 'Jumlah data per halaman; dibatasi maksimal 10000.'),
+            $this->queryParameter('all', ['type' => 'boolean', 'default' => false], 'Jika true, seluruh data diambil dalam satu halaman.'),
+            $this->queryParameter('is_simulation', ['type' => 'boolean', 'default' => false], 'Flag simulasi; data produksi selalu false.'),
+        ];
+
+        foreach (['/api/kegiatan', '/api/luaran', '/api/kerja-sama'] as $path) {
+            if (! isset($paths[$path]['get'])) {
+                continue;
+            }
+
+            $operation = &$paths[$path]['get'];
+            $operation['parameters'] = $this->mergeDocumentationParameters($operation['parameters'] ?? [], $listParameters);
+
+            $contractNote = "**Kontrak API Akreditasi:** mendukung filter `id_prodi`, `tahun`, `page`, `per_page` (maks. 10000), dan `all=true`. "
+                .'Respons menyertakan `meta.pagination`, `meta.filters`, dan `meta.is_simulation` (selalu false untuk data produksi).';
+            if (! str_contains((string) ($operation['description'] ?? ''), 'Kontrak API Akreditasi')) {
+                $operation['description'] = rtrim((string) ($operation['description'] ?? ''))."\n\n".$contractNote;
+            }
+
+            if (! isset($operation['responses']['200']['content']['application/json'])) {
+                $operation['responses']['200']['content']['application/json'] = [];
+            }
+            $content = &$operation['responses']['200']['content']['application/json'];
+            $content['schema'] = ['$ref' => '#/components/schemas/TridharmaListResponse'];
+
+            if (isset($content['example']) && is_array($content['example'])) {
+                $pagination = [
+                    'current_page' => 1,
+                    'per_page' => 10,
+                    'total' => 25,
+                    'last_page' => 3,
+                    'from' => 1,
+                    'to' => 10,
+                    'has_more' => true,
+                ];
+                $content['example']['meta'] = array_merge($pagination, [
+                    'pagination' => $pagination,
+                    'filters' => ['id_prodi' => 1, 'tahun' => 2025],
+                    'is_simulation' => false,
+                ]);
+            }
+            unset($content, $operation);
+        }
+
+        $paths['/api/tridharma/evidence']['post'] = [
+            'tags' => ['Evidence'],
+            'summary' => 'Buat data Tridharma beserta evidence (transaksional)',
+            'description' => "Fondasi POST yang membuat data induk dan evidence dalam satu transaksi. Jika evidence gagal divalidasi atau URL duplikat tanpa konfirmasi, data induk digulung balik (`meta.rolled_back = true`).\n\n"
+                ."**Assumsi kontrak (belum tertulis di dokumen lampiran):** `jenis` menentukan endpoint induk (`kegiatan`, `luaran`, atau `kerja_sama`); `data` memakai payload endpoint POST yang bersangkutan; `evidence` berisi `nama_file`, `jenis_dokumen`, dan `url_drive`. Penelitian/PkM memakai `jenis=kegiatan` dengan `id_jenis_kegiatan` yang sesuai. Endpoint lama tidak diubah.\n\n"
+                .'Memerlukan JWT dengan role ADMINISTRATOR, KAPRODI, DOSEN, atau ASESOR.',
+            'operationId' => 'storeTridharmaWithEvidence',
+            'security' => [['bearerAuth' => []]],
+            'requestBody' => [
+                'required' => true,
+                'content' => [
+                    'application/json' => [
+                        'schema' => ['$ref' => '#/components/schemas/TridharmaEvidenceSubmissionRequest'],
+                        'example' => [
+                            'jenis' => 'kegiatan',
+                            'data' => [
+                                'id_jenis_kegiatan' => 1,
+                                'judul_kegiatan' => 'Penelitian Terapan 2026',
+                                'tahun_kegiatan' => 2026,
+                                'status_kegiatan' => 'Selesai',
+                            ],
+                            'evidence' => [
+                                'nama_file' => 'Laporan Akhir Penelitian',
+                                'jenis_dokumen' => 'Laporan Akhir',
+                                'url_drive' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view',
+                                'tanggal_upload' => '2026-11-30',
+                            ],
+                            'konfirmasi_lanjut' => false,
+                        ],
+                    ],
+                ],
+            ],
+            'responses' => [
+                '201' => [
+                    'description' => 'Data induk dan evidence berhasil disimpan.',
+                    'content' => [
+                        'application/json' => [
+                            'schema' => ['$ref' => '#/components/schemas/TridharmaEvidenceSubmissionResponse'],
+                        ],
+                    ],
+                ],
+                '401' => ['description' => 'Unauthenticated: Token JWT tidak valid atau sesi berakhir.'],
+                '403' => ['description' => 'Forbidden: role tidak diizinkan.'],
+                '409' => [
+                    'description' => 'Tautan evidence duplikat. Kirim ulang dengan `konfirmasi_lanjut: true`.',
+                    'content' => [
+                        'application/json' => [
+                            'schema' => ['$ref' => '#/components/schemas/TridharmaEvidenceSubmissionResponse'],
+                        ],
+                    ],
+                ],
+                '422' => [
+                    'description' => 'Validasi gagal pada wrapper, data induk, atau evidence; transaksi digulung balik.',
+                    'content' => [
+                        'application/json' => [
+                            'schema' => ['$ref' => '#/components/schemas/TridharmaEvidenceSubmissionResponse'],
+                        ],
+                    ],
+                ],
+                '500' => ['description' => 'Gagal menyimpan data; transaksi digulung balik.'],
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $schema
+     *
+     * @return array<string, mixed>
+     */
+    private function queryParameter(string $name, array $schema, string $description): array
+    {
+        return [
+            'name' => $name,
+            'in' => 'query',
+            'required' => false,
+            'description' => $description,
+            'schema' => $schema,
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $existing
+     * @param  array<int, array<string, mixed>>  $contract
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function mergeDocumentationParameters(array $existing, array $contract): array
+    {
+        $byName = [];
+        foreach ($existing as $parameter) {
+            if (is_array($parameter) && isset($parameter['name'])) {
+                $byName[(string) $parameter['name']] = $parameter;
+            }
+        }
+
+        foreach ($contract as $parameter) {
+            $byName[(string) $parameter['name']] = $parameter;
+        }
+
+        return array_values($byName);
     }
 
     private function addKerjaSamaResponseExamples(array &$paths): void
@@ -711,6 +1152,234 @@ class SyncSwaggerFromPostman extends Command
     private function getSupplementaryPaths(): array
     {
         return [
+            '/api/evidence' => [
+                'get' => [
+                    'tags' => ['Evidence'],
+                    'summary' => 'Daftar Repository Evidence',
+                    'description' => "Mengambil daftar repository evidence (dokumen bukti dukung akreditasi) dengan pagination dan filter.\n\n**Filter yang tersedia:**\n- `search`: Pencarian pada nama_file dan jenis_dokumen\n- `jenis_dokumen`: Filter jenis dokumen\n- `status_validasi`: Filter status (Menunggu Validasi / Valid / Ditolak)\n- `id_kegiatan`, `id_luaran`, `id_sertifikasi`, `id_kerja_sama`: Filter per entitas terkait\n- `per_page`: Jumlah data per halaman (default 10)",
+                    'operationId' => 'getEvidenceList',
+                    'security' => [['bearerAuth' => []]],
+                    'parameters' => [
+                        ['name' => 'search', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string'], 'description' => 'Pencarian pada nama_file dan jenis_dokumen'],
+                        ['name' => 'jenis_dokumen', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string'], 'description' => 'Filter berdasarkan jenis dokumen'],
+                        ['name' => 'status_validasi', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['Menunggu Validasi', 'Valid', 'Ditolak']], 'description' => 'Filter status validasi'],
+                        ['name' => 'id_kegiatan', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'integer'], 'description' => 'Filter ID kegiatan'],
+                        ['name' => 'id_luaran', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'integer'], 'description' => 'Filter ID luaran'],
+                        ['name' => 'id_sertifikasi', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'integer'], 'description' => 'Filter ID sertifikasi'],
+                        ['name' => 'id_kerja_sama', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'integer'], 'description' => 'Filter ID kerja sama'],
+                        ['name' => 'per_page', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'integer', 'default' => 10], 'description' => 'Jumlah data per halaman'],
+                        ['name' => 'page', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'integer', 'default' => 1], 'description' => 'Nomor halaman'],
+                    ],
+                    'responses' => [
+                        '200' => ['description' => 'Data evidence berhasil diambil.', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/StandardResponse'], 'example' => ['success' => true, 'code' => 200, 'message' => 'Data repository evidence berhasil diambil.', 'data' => ['current_page' => 1, 'data' => [['id_evidence' => 1, 'nama_file' => 'Proposal Penelitian Terapan 2026', 'jenis_dokumen' => 'Proposal Penelitian', 'url_drive' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view?usp=sharing', 'tanggal_upload' => '2026-11-20', 'status_validasi' => 'Menunggu Validasi', 'catatan_validasi' => null]], 'total' => 1, 'per_page' => 10]]]]],
+                        '401' => ['description' => 'Unauthenticated.'],
+                    ],
+                ],
+                'post' => [
+                    'tags' => ['Evidence'],
+                    'summary' => 'Tambah Evidence Baru',
+                    'description' => "Menyimpan metadata evidence dan tautan bukti dokumen.\n\n**Ketentuan:**\n- `nama_file`: Nama/judul dokumen dalam bentuk teks (bukan URL)\n- `url_drive`: Tautan bukti dari domain manapun (Google Drive, Dropbox, OneDrive, dll)\n- Jika URL sudah pernah digunakan, response 409 dikirim. Tambahkan `konfirmasi_lanjut: true` untuk melanjutkan.\n- `status_validasi` otomatis diset ke 'Menunggu Validasi'",
+                    'operationId' => 'storeEvidence',
+                    'security' => [['bearerAuth' => []]],
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => [
+                            'application/json' => [
+                                'schema' => [
+                                    'type' => 'object',
+                                    'required' => ['nama_file', 'jenis_dokumen', 'url_drive'],
+                                    'properties' => [
+                                        'nama_file' => ['type' => 'string', 'maxLength' => 255, 'example' => 'Proposal Penelitian Terapan 2026', 'description' => 'Nama/judul dokumen dalam bentuk teks (bukan URL)'],
+                                        'jenis_dokumen' => ['type' => 'string', 'maxLength' => 255, 'example' => 'Proposal Penelitian'],
+                                        'tanggal_upload' => ['type' => 'string', 'format' => 'date', 'nullable' => true, 'example' => '2026-11-20'],
+                                        'url_drive' => ['type' => 'string', 'format' => 'uri', 'maxLength' => 2048, 'example' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view?usp=sharing', 'description' => 'Tautan dokumen dari domain manapun (Google Drive, Dropbox, OneDrive, dll)'],
+                                        'id_kegiatan' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                                        'id_luaran' => ['type' => 'integer', 'nullable' => true, 'example' => null],
+                                        'id_sertifikasi' => ['type' => 'integer', 'nullable' => true, 'example' => null],
+                                        'id_kerjasama' => ['type' => 'integer', 'nullable' => true, 'example' => null, 'description' => 'ID kerja sama (alias: id_kerja_sama)'],
+                                        'konfirmasi_lanjut' => ['type' => 'boolean', 'example' => false, 'description' => 'Set true untuk melanjutkan meskipun URL sudah pernah digunakan sebelumnya (duplikasi)'],
+                                    ],
+                                ],
+                                'example' => ['nama_file' => 'Proposal Penelitian Terapan 2026', 'jenis_dokumen' => 'Proposal Penelitian', 'tanggal_upload' => '2026-11-20', 'url_drive' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view?usp=sharing', 'id_kegiatan' => 1, 'konfirmasi_lanjut' => false],
+                            ],
+                        ],
+                    ],
+                    'responses' => [
+                        '201' => ['description' => 'Evidence berhasil disimpan dan menunggu validasi.', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/StandardResponse'], 'example' => ['success' => true, 'code' => 201, 'message' => 'Evidence berhasil disimpan dan menunggu validasi.', 'data' => ['id_evidence' => 1, 'nama_file' => 'Proposal Penelitian Terapan 2026', 'jenis_dokumen' => 'Proposal Penelitian', 'url_drive' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view?usp=sharing', 'tanggal_upload' => '2026-11-20', 'status_validasi' => 'Menunggu Validasi']]]]],
+                        '409' => ['description' => 'Peringatan duplikasi URL. Tambahkan konfirmasi_lanjut: true untuk melanjutkan.', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/StandardResponse'], 'example' => ['success' => false, 'code' => 409, 'message' => 'Peringatan: Tautan ini sudah pernah digunakan sebelumnya.', 'data' => ['is_duplicate' => true]]]]],
+                        '422' => ['description' => 'Validasi gagal.', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ValidationErrorResponse']]]],
+                        '401' => ['description' => 'Unauthenticated.'],
+                    ],
+                ],
+            ],
+            '/api/evidence/{evidence}' => [
+                'get' => [
+                    'tags' => ['Evidence'],
+                    'summary' => 'Detail Evidence',
+                    'description' => 'Mengambil detail satu record evidence beserta relasi (kerja_sama, kegiatan, luaran, sertifikasi, history, validator).',
+                    'operationId' => 'showEvidence',
+                    'security' => [['bearerAuth' => []]],
+                    'parameters' => [
+                        ['name' => 'evidence', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'integer', 'example' => 1], 'description' => 'ID evidence (id_evidence)'],
+                    ],
+                    'responses' => [
+                        '200' => ['description' => 'Detail evidence berhasil diambil.', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/StandardResponse'], 'example' => ['success' => true, 'code' => 200, 'message' => 'Detail evidence berhasil diambil.', 'data' => ['id_evidence' => 1, 'nama_file' => 'Proposal Penelitian Terapan 2026', 'jenis_dokumen' => 'Proposal Penelitian', 'url_drive' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view?usp=sharing', 'tanggal_upload' => '2026-11-20', 'status_validasi' => 'Menunggu Validasi', 'catatan_validasi' => null, 'history' => []]]]]],
+                        '404' => ['description' => 'Data evidence tidak ditemukan.'],
+                        '401' => ['description' => 'Unauthenticated.'],
+                    ],
+                ],
+                'put' => [
+                    'tags' => ['Evidence'],
+                    'summary' => 'Update Evidence (Metadata dan/atau URL)',
+                    'description' => "Memperbarui metadata evidence dan/atau tautan bukti dokumen.\n\n**Aturan penting:**\n1. Jika `url_drive` diubah, `alasan_perubahan` **wajib** diisi — URL lama diarsipkan ke riwayat.\n2. Perubahan `status_validasi` hanya diizinkan untuk role **ADMINISTRATOR**, **KAPRODI**, atau **ASESOR**. Role DOSEN akan mendapat response 403.\n3. Jika URL berubah dan `status_validasi` tidak dikirim secara eksplisit, status otomatis direset ke `Menunggu Validasi`.\n4. Riwayat perubahan URL disimpan di tabel `evidence_histories`.\n\n**Status validasi yang berlaku:** `Menunggu Validasi`, `Valid`, `Ditolak`",
+                    'operationId' => 'updateEvidence',
+                    'security' => [['bearerAuth' => []]],
+                    'parameters' => [
+                        ['name' => 'evidence', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'integer', 'example' => 1], 'description' => 'ID evidence (id_evidence)'],
+                    ],
+                    'requestBody' => [
+                        'required' => true,
+                        'description' => 'Field yang ingin diperbarui (semua opsional, gunakan hanya yang perlu diubah)',
+                        'content' => [
+                            'application/json' => [
+                                'schema' => [
+                                    'type' => 'object',
+                                    'properties' => [
+                                        'nama_file' => ['type' => 'string', 'maxLength' => 255, 'example' => 'Proposal Penelitian Terapan 2026 (Revisi)', 'description' => 'Nama/judul dokumen dalam bentuk teks'],
+                                        'jenis_dokumen' => ['type' => 'string', 'maxLength' => 255, 'example' => 'Laporan Akhir'],
+                                        'tanggal_upload' => ['type' => 'string', 'format' => 'date', 'nullable' => true, 'example' => '2026-11-25'],
+                                        'url_drive' => ['type' => 'string', 'format' => 'uri', 'maxLength' => 2048, 'nullable' => true, 'example' => 'https://onedrive.live.com/edit.aspx?cid=newlink999', 'description' => 'Tautan bukti baru. Jika diisi dan berbeda dari URL saat ini, wajib disertai alasan_perubahan'],
+                                        'alasan_perubahan' => ['type' => 'string', 'maxLength' => 255, 'nullable' => true, 'example' => 'Pembaruan berkas perbaikan stempel basah', 'description' => 'Wajib diisi jika url_drive berubah'],
+                                        'status_validasi' => ['type' => 'string', 'enum' => ['Menunggu Validasi', 'Valid', 'Ditolak'], 'example' => 'Valid', 'description' => 'Hanya dapat diubah oleh ADMINISTRATOR, KAPRODI, atau ASESOR'],
+                                        'catatan_validasi' => ['type' => 'string', 'nullable' => true, 'example' => 'Dokumen sudah lengkap dan sah.'],
+                                        'id_kegiatan' => ['type' => 'integer', 'nullable' => true, 'example' => 1],
+                                        'id_luaran' => ['type' => 'integer', 'nullable' => true, 'example' => null],
+                                        'id_sertifikasi' => ['type' => 'integer', 'nullable' => true, 'example' => null],
+                                        'id_kerjasama' => ['type' => 'integer', 'nullable' => true, 'example' => null],
+                                    ],
+                                ],
+                                'examples' => [
+                                    'update_metadata_only' => ['summary' => 'Update Metadata Saja (Tanpa Ganti URL)', 'value' => ['nama_file' => 'Proposal Penelitian Terapan 2026 (Revisi)', 'jenis_dokumen' => 'Laporan Akhir', 'tanggal_upload' => '2026-11-25']],
+                                    'update_with_url_change' => ['summary' => 'Update dengan Ganti URL (Wajib Alasan)', 'value' => ['nama_file' => 'Laporan Akhir Revisi', 'url_drive' => 'https://onedrive.live.com/edit.aspx?cid=newlink999', 'alasan_perubahan' => 'Pembaruan berkas perbaikan stempel basah']],
+                                    'update_status_admin' => ['summary' => 'Update Status Validasi (Admin/Kaprodi/Asesor)', 'value' => ['status_validasi' => 'Valid', 'catatan_validasi' => 'Dokumen sudah lengkap dan sah.']],
+                                ],
+                            ],
+                        ],
+                    ],
+                    'responses' => [
+                        '200' => ['description' => 'Data evidence berhasil diperbarui.', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/StandardResponse'], 'example' => ['success' => true, 'code' => 200, 'message' => 'Data evidence berhasil diperbarui.', 'data' => ['id_evidence' => 1, 'nama_file' => 'Proposal Penelitian Terapan 2026 (Revisi)', 'jenis_dokumen' => 'Laporan Akhir', 'url_drive' => 'https://onedrive.live.com/edit.aspx?cid=newlink999', 'status_validasi' => 'Menunggu Validasi', 'history' => [['evidence_id' => 1, 'url_lama' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view?usp=sharing', 'url_baru' => 'https://onedrive.live.com/edit.aspx?cid=newlink999', 'alasan_perubahan' => 'Pembaruan berkas perbaikan stempel basah']]]]]]],
+                        '403' => ['description' => 'Forbidden: Role DOSEN tidak diizinkan mengubah status_validasi.', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/StandardResponse'], 'example' => ['success' => false, 'code' => 403, 'message' => 'Forbidden: Hanya Administrator, Kaprodi, atau Asesor yang dapat mengubah status validasi.', 'data' => ['required_roles' => ['ADMINISTRATOR', 'KAPRODI', 'ASESOR'], 'current_role' => 'DOSEN']]]]],
+                        '422' => ['description' => 'Validasi gagal (alasan_perubahan wajib jika URL berubah).', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ValidationErrorResponse']]]],
+                        '404' => ['description' => 'Data evidence tidak ditemukan.'],
+                        '401' => ['description' => 'Unauthenticated.'],
+                    ],
+                ],
+                'delete' => [
+                    'tags' => ['Evidence'],
+                    'summary' => 'Hapus Evidence',
+                    'description' => 'Menghapus record evidence. Riwayat di evidence_histories akan ikut terhapus (cascade).',
+                    'operationId' => 'destroyEvidence',
+                    'security' => [['bearerAuth' => []]],
+                    'parameters' => [
+                        ['name' => 'evidence', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'integer', 'example' => 1], 'description' => 'ID evidence (id_evidence)'],
+                    ],
+                    'responses' => [
+                        '200' => ['description' => 'Data evidence berhasil dihapus.', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/StandardResponse'], 'example' => ['success' => true, 'code' => 200, 'message' => 'Data evidence berhasil dihapus.', 'data' => null]]]],
+                        '404' => ['description' => 'Data evidence tidak ditemukan.'],
+                        '401' => ['description' => 'Unauthenticated.'],
+                    ],
+                ],
+            ],
+            '/api/evidence/{id}/ganti-link' => [
+                'post' => [
+                    'tags' => ['Evidence'],
+                    'summary' => 'Ganti Tautan Bukti Evidence (Arsip URL Lama)',
+                    'description' => "Mengganti tautan bukti evidence dan mengarsipkan URL lama ke riwayat perubahan (`evidence_histories`).\n\n**Ketentuan:**\n- `url_drive_baru`: URL dari domain manapun (Google Drive, Dropbox, OneDrive, dll)\n- `alasan_perubahan`: Wajib diisi\n- Status validasi otomatis direset ke `Menunggu Validasi`\n- URL lama disimpan di evidence_histories",
+                    'operationId' => 'gantiLinkEvidence',
+                    'security' => [['bearerAuth' => []]],
+                    'parameters' => [
+                        ['name' => 'id', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'integer', 'example' => 1], 'description' => 'ID evidence'],
+                    ],
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => [
+                            'application/json' => [
+                                'schema' => [
+                                    'type' => 'object',
+                                    'required' => ['url_drive_baru', 'alasan_perubahan'],
+                                    'properties' => [
+                                        'url_drive_baru' => ['type' => 'string', 'format' => 'uri', 'maxLength' => 2048, 'example' => 'https://onedrive.live.com/edit.aspx?cid=newlink999', 'description' => 'Tautan bukti baru dari domain manapun'],
+                                        'alasan_perubahan' => ['type' => 'string', 'maxLength' => 255, 'example' => 'Pindah platform penyimpanan dari Google Drive ke OneDrive'],
+                                    ],
+                                ],
+                                'example' => ['url_drive_baru' => 'https://onedrive.live.com/edit.aspx?cid=newlink999', 'alasan_perubahan' => 'Pindah platform penyimpanan dari Google Drive ke OneDrive'],
+                            ],
+                        ],
+                    ],
+                    'responses' => [
+                        '200' => ['description' => 'Tautan bukti berhasil diganti, tautan lama diarsipkan, dan status di-reset ke Menunggu Validasi.', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/StandardResponse'], 'example' => ['success' => true, 'code' => 200, 'message' => 'Tautan bukti berhasil diganti, tautan lama diarsipkan, dan status di-reset ke Menunggu Validasi.', 'data' => ['id_evidence' => 1, 'url_drive' => 'https://onedrive.live.com/edit.aspx?cid=newlink999', 'status_validasi' => 'Menunggu Validasi', 'history' => [['url_lama' => 'https://drive.google.com/file/d/1xYz89AbCdEfGhIjKlMn/view?usp=sharing', 'url_baru' => 'https://onedrive.live.com/edit.aspx?cid=newlink999', 'alasan_perubahan' => 'Pindah platform penyimpanan dari Google Drive ke OneDrive']]]]]]],
+                        '422' => ['description' => 'Validasi gagal (URL sama atau alasan kosong).', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ValidationErrorResponse']]]],
+                        '404' => ['description' => 'Data evidence tidak ditemukan.'],
+                        '401' => ['description' => 'Unauthenticated.'],
+                    ],
+                ],
+            ],
+            '/api/evidence/{id}/validasi' => [
+                'post' => [
+                    'tags' => ['Evidence'],
+                    'summary' => 'Validasi Evidence (Kaprodi / Asesor / Administrator)',
+                    'description' => "Workflow validasi evidence oleh pihak berwenang.\n\n**Hak Akses:** Hanya role ADMINISTRATOR, KAPRODI, atau ASESOR (middleware jwt.role).\n\n**Status yang diizinkan:**\n- `Valid`: Evidence dinyatakan sah dan memenuhi syarat akreditasi\n- `Ditolak`: Evidence ditolak — `catatan_validasi` **wajib** diisi\n\n**Status yang TIDAK diizinkan:** `Perlu Perbaikan` (tidak digunakan di sistem ini)",
+                    'operationId' => 'validasiEvidence',
+                    'security' => [['bearerAuth' => []]],
+                    'parameters' => [
+                        ['name' => 'id', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'integer', 'example' => 1], 'description' => 'ID evidence'],
+                    ],
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => [
+                            'application/json' => [
+                                'schema' => [
+                                    'type' => 'object',
+                                    'required' => ['status_validasi'],
+                                    'properties' => [
+                                        'status_validasi' => ['type' => 'string', 'enum' => ['Valid', 'Ditolak'], 'example' => 'Valid', 'description' => 'Status hasil validasi. Hanya Valid atau Ditolak yang diizinkan.'],
+                                        'catatan_validasi' => ['type' => 'string', 'nullable' => true, 'example' => 'Dokumen proposal lengkap dan memenuhi syarat instrumen akreditasi LAM.', 'description' => 'Wajib diisi jika status Ditolak'],
+                                    ],
+                                ],
+                                'examples' => [
+                                    'validasi_valid' => ['summary' => 'Validasi — Setujui (Valid)', 'value' => ['status_validasi' => 'Valid', 'catatan_validasi' => 'Dokumen proposal lengkap, tanda tangan sah, memenuhi syarat instrumen akreditasi LAM.']],
+                                    'validasi_ditolak' => ['summary' => 'Validasi — Tolak (Ditolak)', 'value' => ['status_validasi' => 'Ditolak', 'catatan_validasi' => 'Tanda tangan mitra belum ada. Dokumen perlu dilengkapi sebelum divalidasi.']],
+                                ],
+                            ],
+                        ],
+                    ],
+                    'responses' => [
+                        '200' => ['description' => 'Evidence berhasil divalidasi.', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/StandardResponse'], 'example' => ['success' => true, 'code' => 200, 'message' => 'Evidence berhasil divalidasi dengan status: Valid.', 'data' => ['id_evidence' => 1, 'status_validasi' => 'Valid', 'catatan_validasi' => 'Dokumen proposal lengkap.', 'divalidasi_oleh' => 1, 'tanggal_validasi' => '2026-11-23T10:00:00Z']]]]],
+                        '422' => ['description' => 'Validasi input gagal (status tidak valid atau catatan wajib tidak diisi).', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ValidationErrorResponse']]]],
+                        '404' => ['description' => 'Data evidence tidak ditemukan.'],
+                        '403' => ['description' => 'Forbidden: Hanya ADMINISTRATOR, KAPRODI, atau ASESOR yang dapat memvalidasi evidence.'],
+                        '401' => ['description' => 'Unauthenticated.'],
+                    ],
+                ],
+            ],
+            '/api/evidence/{id}/download' => [
+                'get' => [
+                    'tags' => ['Evidence'],
+                    'summary' => 'Unduh / Akses Berkas Fisik Evidence',
+                    'description' => 'Mengakses atau mengunduh berkas fisik evidence. Jika berkas disimpan sebagai file fisik di server, file diunduh langsung. Jika evidence hanya memiliki tautan URL, response mengembalikan redirect ke URL tersebut.',
+                    'operationId' => 'downloadEvidence',
+                    'security' => [['bearerAuth' => []]],
+                    'parameters' => [
+                        ['name' => 'id', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'integer', 'example' => 1], 'description' => 'ID evidence'],
+                    ],
+                    'responses' => [
+                        '200' => ['description' => 'Berkas berhasil diunduh atau redirect ke URL tautan.'],
+                        '404' => ['description' => 'Data evidence atau berkas tidak ditemukan.'],
+                        '401' => ['description' => 'Unauthenticated.'],
+                    ],
+                ],
+            ],
+
             '/api/auth/login' => [
                 'post' => [
                     'tags' => ['Auth'],

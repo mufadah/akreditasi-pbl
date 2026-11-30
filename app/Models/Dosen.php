@@ -27,6 +27,7 @@ class Dosen extends Model
         'sertifikasi',
         'jurusan',
         'prodi',
+        'id_prodi',
     ];
 
     public function jabatanAkademik(): BelongsTo
