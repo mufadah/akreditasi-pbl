@@ -11,6 +11,17 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // MySQL membatasi ukuran baris InnoDB 65535 byte. Empat kolom URL
+        // VARCHAR(2048) menyisakan ruang yang sangat kecil, sehingga penambahan
+        // kolom berikutnya gagal. TEXT disimpan di luar baris, jadi aman.
+        Schema::table('luaran', function (Blueprint $table) {
+            foreach (['tautan_buku', 'tautan_jurnal', 'tautan_seminar', 'tautan_hki'] as $column) {
+                if (Schema::hasColumn('luaran', $column)) {
+                    $table->text($column)->nullable()->change();
+                }
+            }
+        });
+
         Schema::table('luaran', function (Blueprint $table) {
             if (! Schema::hasColumn('luaran', 'pda_id')) {
                 $table->string('pda_id', 64)->nullable()->index()->after('id_jenis_luaran');
