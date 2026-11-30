@@ -34,7 +34,7 @@ class SyncSwaggerFromPostman extends Command
         'Jenis Kegiatan' => 'Endpoint API Master Jenis Kegiatan Tridharma',
         'Jenis Luaran' => 'Endpoint API Master Jenis Luaran Tridharma',
         'Jenis Kerja Sama' => 'Endpoint API Master Jenis Kerja Sama',
-        'Dosen' => 'Endpoint API Manajemen SDM Dosen (CRUD, Import Excel & Restore)',
+        'Dosen' => 'Endpoint API Data Dosen (Read, Create & Import Excel)',
         'Tenaga Kependidikan' => 'Endpoint API Manajemen SDM Tenaga Kependidikan',
         'Kegiatan' => 'Endpoint API Tridharma Kegiatan (Penelitian, Pengabdian & Pengajaran)',
         'Luaran' => 'Endpoint API Tridharma Luaran (Publikasi Jurnal, Buku, HKI, Prosiding & Prototipe)',
@@ -185,6 +185,13 @@ class SyncSwaggerFromPostman extends Command
      */
     private function applyDosenDocumentation(array &$paths): void
     {
+        unset(
+            $paths['/api/dosen/{id}']['put'],
+            $paths['/api/dosen/{id}']['delete'],
+            $paths['/api/dosen/{id}/nonaktifkan'],
+            $paths['/api/dosen/{id}/restore'],
+        );
+
         $dosenProperties = [
             'id_dosen' => ['type' => 'integer', 'example' => 1],
             'nidn' => ['type' => 'string', 'example' => '0015088501'],
@@ -231,7 +238,6 @@ class SyncSwaggerFromPostman extends Command
 
         $requestBodyOperations = [
             ['/api/dosen', 'post', '201'],
-            ['/api/dosen/{id}', 'put', '200'],
         ];
         foreach ($requestBodyOperations as [$path, $method, $responseCode]) {
             $requestSchema = &$paths[$path][$method]['requestBody']['content']['application/json']['schema'];

@@ -201,35 +201,22 @@ test('manual academic changes are historized and summary fields are returned wit
         'prodi' => 'D4 - Teknologi Rekayasa Komputer',
     ]);
 
-    $this->withToken($this->adminToken)->putJson("/api/dosen/{$dosen->id_dosen}", [
-        'jabatan_akademik' => 'Asisten Ahli',
-        'pendidikan_terakhir' => 'S2',
-        'sertifikasi_dosen' => 'Belum Tersertifikasi',
-        'jurusan' => 'Teknik Elektro',
-        'prodi' => 'D4 - Teknologi Rekayasa Komputer',
-    ])->assertOk()
-        ->assertJsonPath('data.jabatan_akademik.nama_jabatan', 'Asisten Ahli')
-        ->assertJsonPath('data.pendidikan_terakhir', 'S2')
-        ->assertJsonPath('data.sertifikasi_dosen', 'Belum Tersertifikasi')
-        ->assertJsonPath('data.jurusan', 'Teknik Elektro')
-        ->assertJsonPath('data.prodi', 'D4 - Teknologi Rekayasa Komputer');
-
-    $this->assertDatabaseCount('dosen_histories', 2);
+    $this->assertDatabaseCount('dosen_histories', 1);
 
     $indexResponse = $this->withToken($this->adminToken)->getJson('/api/dosen?search=0066554433');
     $indexResponse->assertOk()
-        ->assertJsonPath('data.data.0.pendidikan_terakhir', 'S2')
-        ->assertJsonPath('data.data.0.jabatan_akademik.nama_jabatan', 'Asisten Ahli')
-        ->assertJsonPath('data.data.0.sertifikasi_dosen', 'Belum Tersertifikasi')
+        ->assertJsonPath('data.data.0.pendidikan_terakhir', 'S3')
+        ->assertJsonPath('data.data.0.jabatan_akademik.nama_jabatan', 'Lektor')
+        ->assertJsonPath('data.data.0.sertifikasi_dosen', 'Tersertifikasi')
         ->assertJsonPath('data.data.0.jurusan', 'Teknik Elektro')
         ->assertJsonPath('data.data.0.prodi', 'D4 - Teknologi Rekayasa Komputer');
     $this->assertArrayNotHasKey('dosen_histories', $indexResponse->json('data.data.0'));
 
     $showResponse = $this->withToken($this->adminToken)->getJson("/api/dosen/{$dosen->id_dosen}");
     $showResponse->assertOk()
-        ->assertJsonPath('data.pendidikan_terakhir', 'S2')
-        ->assertJsonPath('data.jabatan_akademik.nama_jabatan', 'Asisten Ahli')
-        ->assertJsonPath('data.sertifikasi_dosen', 'Belum Tersertifikasi')
+        ->assertJsonPath('data.pendidikan_terakhir', 'S3')
+        ->assertJsonPath('data.jabatan_akademik.nama_jabatan', 'Lektor')
+        ->assertJsonPath('data.sertifikasi_dosen', 'Tersertifikasi')
         ->assertJsonPath('data.jurusan', 'Teknik Elektro')
         ->assertJsonPath('data.prodi', 'D4 - Teknologi Rekayasa Komputer');
     $this->assertArrayNotHasKey('dosen_histories', $showResponse->json('data'));
@@ -247,19 +234,6 @@ test('jurusan and prodi are nullable strings limited to 255 characters', functio
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['jurusan']);
 
-    $dosen = Dosen::create([
-        'id_jabatan' => 1,
-        'id_pendidikan' => 1,
-        'nidn' => '0066554435',
-        'nama_dosen' => 'Dosen Validasi Homebase Update',
-        'email' => 'validasi.homebase@example.test',
-        'status_dosen' => 'DTPS',
-    ]);
-
-    $this->withToken($this->adminToken)->putJson("/api/dosen/{$dosen->id_dosen}", [
-        'prodi' => str_repeat('P', 256),
-    ])->assertUnprocessable()
-        ->assertJsonValidationErrors(['prodi']);
 });
 
 test('dosen export downloads an xlsx file', function () {
@@ -334,10 +308,10 @@ test('flowchart: upload file CSV dosen berhasil divalidasi dan disimpan ke datab
 });
 
 // ==============================================================================
-// 4. AKSI: UBAH DATA DOSEN
+// 4. ENDPOINT EDIT DAN DELETE DOSEN TIDAK TERSEDIA
 // ==============================================================================
 
-test('flowchart: aksi ubah data dosen berhasil mengupdate database dan menampilkan pesan berhasil', function () {
+test('flowchart: endpoint edit dosen tidak tersedia', function () {
     $dosen = Dosen::create([
         'id_jabatan' => 1,
         'id_pendidikan' => 1,
@@ -348,28 +322,15 @@ test('flowchart: aksi ubah data dosen berhasil mengupdate database dan menampilk
         'status_dosen' => 'DTPS',
     ]);
 
-    $response = $this->withToken($this->adminToken)->putJson("/api/dosen/{$dosen->id_dosen}", [
+    $this->withToken($this->adminToken)->putJson("/api/dosen/{$dosen->id_dosen}", [
         'nama' => 'Nama Setelah Update, Ph.D.',
-        'status_dosen' => 'DTT',
-        'nuptk' => '9999888877776666',
-    ]);
-
-    $response->assertStatus(200)
-        ->assertJson([
-            'success' => true,
-            'message' => 'Data dosen berhasil diperbarui.',
-            'data' => [
-                'nama_dosen' => 'Nama Setelah Update, Ph.D.',
-                'status_dosen' => 'DTT',
-                'nuptk' => '9999888877776666',
-            ],
-        ]);
+    ])->assertStatus(405);
 
     $this->assertDatabaseHas('dosen', [
         'id_dosen' => $dosen->id_dosen,
-        'nama_dosen' => 'Nama Setelah Update, Ph.D.',
-        'status_dosen' => 'DTT',
-        'nuptk' => '9999888877776666',
+        'nama_dosen' => 'Nama Sebelum Update',
+        'status_dosen' => 'DTPS',
+        'nuptk' => '1111222233334444',
     ]);
 });
 
@@ -377,7 +338,7 @@ test('flowchart: aksi ubah data dosen berhasil mengupdate database dan menampilk
 // 5. AKSI: CEK KETERKAITAN KE PENELITIAN DAN PKM (DATA SEDANG DIGUNAKAN?)
 // ==============================================================================
 
-test('flowchart: status Tidak Tetap saat update tersimpan sebagai DTT', function () {
+test('flowchart: endpoint PATCH dosen tidak tersedia', function () {
     $dosen = Dosen::create([
         'id_jabatan' => 1,
         'id_pendidikan' => 1,
@@ -387,20 +348,17 @@ test('flowchart: status Tidak Tetap saat update tersimpan sebagai DTT', function
         'status_dosen' => 'DTPS',
     ]);
 
-    $response = $this->withToken($this->adminToken)->putJson("/api/dosen/{$dosen->id_dosen}", [
+    $this->withToken($this->adminToken)->patchJson("/api/dosen/{$dosen->id_dosen}", [
         'status_dosen' => 'Tidak Tetap',
-    ]);
-
-    $response->assertOk()
-        ->assertJsonPath('data.status_dosen', 'DTT');
+    ])->assertStatus(405);
 
     $this->assertDatabaseHas('dosen', [
         'id_dosen' => $dosen->id_dosen,
-        'status_dosen' => 'DTT',
+        'status_dosen' => 'DTPS',
     ]);
 });
 
-test('flowchart: dosen yang sedang digunakan di kegiatan Penelitian ditolak dinonaktifkan dengan pesan Dosen Masih Aktif', function () {
+test('flowchart: endpoint DELETE dosen tidak tersedia meski terhubung ke penelitian', function () {
     $dosen = Dosen::create([
         'id_jabatan' => 2,
         'id_pendidikan' => 1,
@@ -428,14 +386,9 @@ test('flowchart: dosen yang sedang digunakan di kegiatan Penelitian ditolak dino
         'peran' => 'Ketua',
     ]);
 
-    // Percobaan nonaktifkan via DELETE
     $response = $this->withToken($this->adminToken)->deleteJson("/api/dosen/{$dosen->id_dosen}");
 
-    $response->assertStatus(422)
-        ->assertJson([
-            'success' => false,
-            'message' => 'Dosen Masih Aktif: Data dosen tidak dapat dinonaktifkan karena sedang digunakan dalam kegiatan Penelitian atau PkM.',
-        ]);
+    $response->assertStatus(405);
 
     // Verifikasi dosen TIDAK di-soft-delete dan status TIDAK berubah ke NONAKTIF
     $this->assertDatabaseHas('dosen', [
@@ -445,7 +398,7 @@ test('flowchart: dosen yang sedang digunakan di kegiatan Penelitian ditolak dino
     ]);
 });
 
-test('flowchart: dosen yang sedang digunakan di kegiatan PkM ditolak dinonaktifkan dengan pesan Dosen Masih Aktif', function () {
+test('flowchart: endpoint nonaktifkan dosen tidak tersedia meski terhubung ke PkM', function () {
     $dosen = Dosen::create([
         'id_jabatan' => 2,
         'id_pendidikan' => 1,
@@ -473,25 +426,16 @@ test('flowchart: dosen yang sedang digunakan di kegiatan PkM ditolak dinonaktifk
         'peran' => 'Anggota',
     ]);
 
-    // Percobaan nonaktifkan via endpoint nonaktifkan
     $response = $this->withToken($this->adminToken)->postJson("/api/dosen/{$dosen->id_dosen}/nonaktifkan");
 
-    $response->assertStatus(422)
-        ->assertJson([
-            'success' => false,
-            'message' => 'Dosen Masih Aktif: Data dosen tidak dapat dinonaktifkan karena sedang digunakan dalam kegiatan Penelitian atau PkM.',
-        ]);
+    $response->assertNotFound();
+    $this->withToken($this->adminToken)->deleteJson("/api/dosen/{$dosen->id_dosen}/nonaktifkan")->assertNotFound();
 
-    // Percobaan ubah status langsung ke NONAKTIF via PUT juga ditolak
     $responsePut = $this->withToken($this->adminToken)->putJson("/api/dosen/{$dosen->id_dosen}", [
         'status_dosen' => 'NONAKTIF',
     ]);
 
-    $responsePut->assertStatus(422)
-        ->assertJson([
-            'success' => false,
-            'message' => 'Dosen Masih Aktif: Data dosen tidak dapat dinonaktifkan karena sedang digunakan dalam kegiatan Penelitian atau PkM.',
-        ]);
+    $responsePut->assertStatus(405);
 
     $this->assertDatabaseHas('dosen', [
         'id_dosen' => $dosen->id_dosen,
@@ -500,7 +444,7 @@ test('flowchart: dosen yang sedang digunakan di kegiatan PkM ditolak dinonaktifk
     ]);
 });
 
-test('flowchart: dosen yang tidak sedang digunakan di Penelitian dan PkM berhasil dinonaktifkan dan di-soft-delete', function () {
+test('flowchart: endpoint DELETE tidak menonaktifkan dosen', function () {
     $dosen = Dosen::create([
         'id_jabatan' => 1,
         'id_pendidikan' => 1,
@@ -512,20 +456,16 @@ test('flowchart: dosen yang tidak sedang digunakan di Penelitian dan PkM berhasi
 
     $response = $this->withToken($this->adminToken)->deleteJson("/api/dosen/{$dosen->id_dosen}");
 
-    $response->assertStatus(200)
-        ->assertJson([
-            'success' => true,
-            'message' => 'Data dosen berhasil dinonaktifkan.',
-        ]);
+    $response->assertStatus(405);
 
-    // Dosen berubah status menjadi NONAKTIF dan di-soft-delete (deleted_at tidak null)
-    $this->assertSoftDeleted('dosen', [
+    $this->assertDatabaseHas('dosen', [
         'id_dosen' => $dosen->id_dosen,
-        'status_dosen' => 'NONAKTIF',
+        'status_dosen' => 'DTPS',
+        'deleted_at' => null,
     ]);
 });
 
-test('flowchart: dosen yang dinonaktifkan dapat diaktifkan kembali dengan status DTPS', function () {
+test('flowchart: endpoint restore dosen tidak tersedia', function () {
     $dosen = Dosen::create([
         'id_jabatan' => 1,
         'id_pendidikan' => 1,
@@ -535,20 +475,8 @@ test('flowchart: dosen yang dinonaktifkan dapat diaktifkan kembali dengan status
         'status_dosen' => 'DTPS',
     ]);
 
-    // Nonaktifkan
-    $this->withToken($this->adminToken)->deleteJson("/api/dosen/{$dosen->id_dosen}");
-
-    // Restore
-    $restoreResponse = $this->withToken($this->adminToken)->postJson("/api/dosen/{$dosen->id_dosen}/restore");
-
-    $restoreResponse->assertStatus(200)
-        ->assertJson([
-            'success' => true,
-            'message' => 'Data dosen berhasil diaktifkan kembali.',
-            'data' => [
-                'status_dosen' => 'DTPS',
-            ],
-        ]);
+    $this->withToken($this->adminToken)->postJson("/api/dosen/{$dosen->id_dosen}/restore")->assertNotFound();
+    $this->withToken($this->adminToken)->deleteJson("/api/dosen/{$dosen->id_dosen}")->assertStatus(405);
 
     $this->assertDatabaseHas('dosen', [
         'id_dosen' => $dosen->id_dosen,
@@ -593,14 +521,15 @@ test('screen: ambil detail satu dosen memuat riwayat tridharma lengkap', functio
                 'nuptk',
                 'nama_dosen',
                 'status_dosen',
+                'jurusan',
+                'prodi',
                 'jabatan_akademik',
                 'pendidikan',
+                'pendidikan_terakhir',
+                'sertifikasi_dosen',
                 'bidang_keahlian',
                 'penelitian',
                 'pkm',
-                'luaran',
-                'buku',
-                'hki',
                 'sertifikasi',
             ],
         ]);
