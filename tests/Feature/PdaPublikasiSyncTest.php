@@ -454,28 +454,58 @@ test('pda publication sync imports lecturers before syncing publications', funct
         ->and($luaran->doi)->toBe('10.1234/trk.auto.2025');
 });
 
-test('pda sync all command still synchronizes lecturers and publications', function () {
+test('pda:sync-all command syncs master dosen and publications', function () {
     Http::fake([
-        'https://pda.polines.ac.id/dosen?page=*' => Http::response([
-            'current_page' => 1,
-            'last_page' => 1,
-            'data' => [[
-                'Nama_dosen' => 'Dosen TRK All-in-One',
-                'NIDN' => '0011992288',
-                'NIP' => '198703032015031003',
-                'slug' => 'dosen-trk-all',
-                'homebase_prodi_nama' => 'Teknologi Rekayasa Komputer',
-            ]],
-        ]),
         'https://pda.polines.ac.id/internal/dosen/list*' => Http::response([
-            'data' => [[
-                'nama' => 'Dosen Pengajar Luar All',
-                'nidn' => '0044883377',
-                'nip' => '198804042016041004',
-                'slug' => 'aisyatul-karima',
-                'homebase_prodi_nama' => 'Teknik Elektro',
-            ]],
+            'data' => [
+                [
+                    'nama' => 'Dosen TRK All-in-One',
+                    'nidn' => '0011992288',
+                    'nip' => '198703033015031003',
+                    'slug' => 'dosen-trk-all',
+                    'homebase_jurusan' => 'Teknik Elektro',
+                    'homebase_prodi_nama' => 'Teknologi Rekayasa Komputer',
+                    'jenjang' => 'D4',
+                    'jabatan_fungsional' => 'Lektor',
+                    'pendidikan_terakhir' => 'S3',
+                ],
+                [
+                    'nama' => 'Dosen Pengajar Luar All',
+                    'nidn' => '0044883377',
+                    'nip' => '198804042016041004',
+                    'slug' => 'aisyatul-karima',
+                    'homebase_jurusan' => 'Teknik Elektro',
+                    'homebase_prodi_nama' => 'Teknik Elektro',
+                    'jenjang' => 'D3',
+                    'jabatan_fungsional' => 'Lektor',
+                    'pendidikan_terakhir' => 'S2',
+                ],
+            ],
         ]),
+        'https://pda.polines.ac.id/dosen/*' => function () {
+            $page = [
+                'props' => [
+                    'namaSemester' => '2026/2027 Ganjil',
+                    'pengajaranTerbaru' => [
+                        [
+                            'semester' => '2026/2027 Ganjil',
+                            'kelas' => 'TI-1A',
+                            'mata_kuliah' => 'Pendidikan Agama',
+                        ],
+                    ],
+                ],
+            ];
+
+            return Http::response(
+                '<div id="app" data-page="'.htmlspecialchars(
+                    json_encode($page, JSON_THROW_ON_ERROR),
+                    ENT_QUOTES | ENT_HTML5,
+                    'UTF-8'
+                ).'"></div>',
+                200,
+                ['Content-Type' => 'text/html']
+            );
+        },
         'https://pda.polines.ac.id/internal/publikasi/list*' => Http::response([
             'data' => [
                 'data' => [
@@ -499,11 +529,18 @@ test('pda sync all command still synchronizes lecturers and publications', funct
         ->expectsOutputToContain('Seluruh proses sinkronisasi PDA selesai dengan sukses')
         ->assertSuccessful();
 
-    $dosen = Dosen::query()
-        ->where('nuptk', '198804042016041004')
-        ->first();
-
-    expect($dosen)->not->toBeNull();
+    $dosen = Dosen::query()->where('nuptk', '198804042016041004')->first();
+    expect($dosen)->not->toBeNull()
+        ->and($dosen->status_dosen)->toBe('DTT')
+        ->and($dosen->jurusan)->toBe('Teknik Elektro')
+        ->and($dosen->prodi)->toBe('D3 - Teknik Elektro')
+        ->and($dosen->jabatanAkademik->nama_jabatan)->toBe('Lektor');
+    $this->assertDatabaseHas('dosen', [
+        'nuptk' => '198703033015031003',
+        'status_dosen' => 'DTPS',
+        'jurusan' => 'Teknik Elektro',
+        'prodi' => 'D4 - Teknologi Rekayasa Komputer',
+    ]);
 
     $luaran = Luaran::query()
         ->where('nama_jurnal', 'Publikasi Otomatis Sync All')
