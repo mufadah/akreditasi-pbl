@@ -1,0 +1,171 @@
+<?php
+
+use App\Models\Dosen;
+use App\Models\JenisLuaran;
+use App\Models\Luaran;
+use Database\Seeders\DatabaseSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $this->dosen = Dosen::create([
+        'id_jabatan' => 1,
+        'id_pendidikan' => 1,
+        'nama_dosen' => 'Dosen DOI Test',
+        'nidn' => '0099001122',
+        'nuptk' => '199001012020011001',
+        'email' => 'doi-test@polines.ac.id',
+        'status_dosen' => 'DTPS',
+    ]);
+});
+
+test('enrich doi fills the doi of a journal luaran from crossref', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Evaluasi Kinerja Jaringan Serat Optik Pada Sistem Monitoring',
+        'tahun_terbit' => 2024,
+    ]);
+
+    Http::fake([
+        'api.crossref.org/*' => Http::response([
+            'message' => [
+                'items' => [[
+                    'DOI' => '10.1234/jurnal.2024',
+                    'title' => ['Evaluasi Kinerja Jaringan Serat Optik pada Sistem Monitoring'],
+                    'issued' => ['date-parts' => [[2024]]],
+                ]],
+            ],
+        ]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
+    ]);
+
+    $this->artisan('luaran:enrich-doi')
+        ->expectsOutputToContain('DOI ditemukan: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBe('10.1234/jurnal.2024');
+});
+
+test('enrich doi rejects candidates with a different title or year', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Sistem Informasi Manajemen Arsip Berbasis Web Di Perguruan Tinggi',
+        'tahun_terbit' => 2024,
+    ]);
+
+    Http::fake([
+        'api.crossref.org/*' => Http::response([
+            'message' => [
+                'items' => [[
+                    'DOI' => '10.1234/tahun.salah',
+                    'title' => ['Sistem Informasi Manajemen Arsip Berbasis Web Di Perguruan Tinggi'],
+                    'issued' => ['date-parts' => [[2019]]],
+                ]],
+            ],
+        ]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
+    ]);
+
+    $this->artisan('luaran:enrich-doi')
+        ->expectsOutputToContain('DOI tidak ditemukan: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBeNull();
+});
+
+test('enrich doi stores proceedings doi in doi_prosiding and honors dry run', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Prosiding%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_prosiding' => 'Analisis Keamanan Aplikasi Mobile Menggunakan Metode OWASP',
+        'tahun_terbit' => 2023,
+    ]);
+
+    Http::fake([
+        'api.crossref.org/*' => Http::response([
+            'message' => [
+                'items' => [[
+                    'DOI' => 'https://doi.org/10.1234/prosiding.2023',
+                    'title' => ['Analisis Keamanan Aplikasi Mobile Menggunakan Metode OWASP'],
+                    'issued' => ['date-parts' => [[2023]]],
+                ]],
+            ],
+        ]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
+    ]);
+
+    $this->artisan('luaran:enrich-doi --dry-run')
+        ->expectsOutputToContain('DOI ditemukan: 1')
+        ->expectsOutputToContain('dry-run')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi_prosiding)->toBeNull();
+
+    $this->artisan('luaran:enrich-doi --force')
+        ->expectsOutputToContain('DOI ditemukan: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi_prosiding)->toBe('10.1234/prosiding.2023');
+});
+
+test('enrich doi rejects a doi that is not registered at doi.org', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Metode Pengukuran Kualitas Layanan Sistem Informasi Akademik',
+        'tahun_terbit' => 2025,
+    ]);
+
+    Http::fake([
+        'api.crossref.org/*' => Http::response([
+            'message' => [
+                'items' => [[
+                    'DOI' => '10.9999/belum.terdaftar',
+                    'title' => ['Metode Pengukuran Kualitas Layanan Sistem Informasi Akademik'],
+                    'issued' => ['date-parts' => [[2025]]],
+                ]],
+            ],
+        ]),
+        'doi.org/api/handles/*' => Http::response([], 404),
+    ]);
+
+    $this->artisan('luaran:enrich-doi')
+        ->expectsOutputToContain('DOI tidak terdaftar: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBeNull();
+});
+
+test('enrich doi verify only clears stored doi that no longer resolve', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Pemodelan Sistem Antrian Pada Layanan Publik Digital',
+        'tahun_terbit' => 2023,
+        'doi' => '10.9999/tidak.ada',
+    ]);
+
+    Http::fake([
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 100], 404),
+    ]);
+
+    $this->artisan('luaran:enrich-doi --verify-only')
+        ->expectsOutputToContain('DOI tidak terdaftar')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBeNull();
+});
