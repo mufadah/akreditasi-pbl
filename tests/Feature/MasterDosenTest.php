@@ -112,6 +112,7 @@ test('flowchart: aksi tambah dosen manual berhasil menyimpan data ke database da
                 'nuptk' => '5432167890123456',
                 'nama_dosen' => 'Dr. Hendra Gunawan, M.T.',
                 'status_dosen' => 'DTPS',
+                'status_keaktifan' => 'Aktif',
             ],
         ]);
 
@@ -120,6 +121,7 @@ test('flowchart: aksi tambah dosen manual berhasil menyimpan data ke database da
         'nuptk' => '5432167890123456',
         'nama_dosen' => 'Dr. Hendra Gunawan, M.T.',
         'status_dosen' => 'DTPS',
+        'status_keaktifan' => 'Aktif',
     ]);
 });
 
@@ -138,6 +140,7 @@ test('flowchart: tambah dosen dengan status DTT berhasil tersimpan sebagai DTT',
             'success' => true,
             'data' => [
                 'status_dosen' => 'DTT',
+                'status_keaktifan' => 'Aktif',
             ],
         ]);
 
@@ -236,6 +239,80 @@ test('jurusan and prodi are nullable strings limited to 255 characters', functio
 
 });
 
+test('dosen list filters by status and activity status', function () {
+    $dosen = Dosen::create([
+        'id_jabatan' => 1,
+        'id_pendidikan' => 1,
+        'nidn' => '0066554435',
+        'nama_dosen' => 'Dosen Cuti',
+        'email' => 'dosen.cuti@example.test',
+        'status_dosen' => 'DTT',
+        'status_keaktifan' => 'Cuti',
+    ]);
+
+    $response = $this->withToken($this->adminToken)
+        ->getJson('/api/dosen?status=DTT&status_keaktifan=Cuti');
+
+    $response->assertOk()
+        ->assertJsonPath('data.data.0.id_dosen', $dosen->id_dosen)
+        ->assertJsonPath('data.data.0.status_dosen', 'DTT')
+        ->assertJsonPath('data.data.0.status_keaktifan', 'Cuti');
+});
+
+test('activity status can be changed without changing the DTPS or DTT status', function () {
+    $dosen = Dosen::create([
+        'id_jabatan' => 1,
+        'id_pendidikan' => 1,
+        'nidn' => '0066554436',
+        'nama_dosen' => 'Dosen Ubah Status',
+        'email' => 'dosen.ubah.status@example.test',
+        'status_dosen' => 'DTT',
+    ]);
+
+    foreach (['Aktif', 'Cuti', 'Non-Aktif'] as $statusKeaktifan) {
+        $payload = $statusKeaktifan === 'Cuti'
+            ? ['status' => $statusKeaktifan]
+            : ['status_keaktifan' => $statusKeaktifan];
+
+        $this->withToken($this->adminToken)
+            ->patchJson("/api/dosen/{$dosen->id_dosen}/status", $payload)
+            ->assertOk()
+            ->assertJsonPath('data.status_dosen', 'DTT')
+            ->assertJsonPath('data.status_keaktifan', $statusKeaktifan);
+
+        $this->assertDatabaseHas('dosen', [
+            'id_dosen' => $dosen->id_dosen,
+            'status_dosen' => 'DTT',
+            'status_keaktifan' => $statusKeaktifan,
+        ]);
+    }
+});
+
+test('activity status endpoint rejects values outside the exact allowed options', function () {
+    $dosen = Dosen::create([
+        'id_jabatan' => 1,
+        'id_pendidikan' => 1,
+        'nidn' => '0066554437',
+        'nama_dosen' => 'Dosen Status Tidak Valid',
+        'email' => 'dosen.invalid.status@example.test',
+        'status_dosen' => 'DTPS',
+        'status_keaktifan' => 'Cuti',
+    ]);
+
+    foreach (['aktif', 'Nonaktif', 'Sakit', null] as $statusKeaktifan) {
+        $this->withToken($this->adminToken)
+            ->patchJson("/api/dosen/{$dosen->id_dosen}/status", ['status_keaktifan' => $statusKeaktifan])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['status_keaktifan']);
+    }
+
+    $this->assertDatabaseHas('dosen', [
+        'id_dosen' => $dosen->id_dosen,
+        'status_dosen' => 'DTPS',
+        'status_keaktifan' => 'Cuti',
+    ]);
+});
+
 test('dosen export downloads an xlsx file', function () {
     Excel::fake();
     $dosen = Dosen::with(['jabatanAkademik', 'pendidikan'])->firstOrFail();
@@ -255,7 +332,8 @@ test('dosen export downloads an xlsx file', function () {
             'Jurusan',
             'Program Studi',
             'Serdos',
-            'Status',
+            'Status DTPS',
+            'Status Keaktifan',
         ])->and($export->map($dosen))->toBe([
             $dosen->nidn,
             $dosen->nama_dosen,
@@ -265,6 +343,7 @@ test('dosen export downloads an xlsx file', function () {
             $dosen->prodi,
             $dosen->sertifikasi,
             $dosen->status_dosen,
+            $dosen->status_keaktifan,
         ]);
 
         return true;
@@ -511,6 +590,7 @@ test('screen: ambil detail satu dosen memuat riwayat tridharma lengkap', functio
                 'nuptk' => '9876543210987654',
                 'nama_dosen' => 'Prof. Ir. Detail Test, M.Eng.',
                 'status_dosen' => 'DTPS',
+                'status_keaktifan' => 'Aktif',
             ],
         ])
         ->assertJsonStructure([
@@ -521,6 +601,7 @@ test('screen: ambil detail satu dosen memuat riwayat tridharma lengkap', functio
                 'nuptk',
                 'nama_dosen',
                 'status_dosen',
+                'status_keaktifan',
                 'jurusan',
                 'prodi',
                 'jabatan_akademik',
@@ -530,7 +611,47 @@ test('screen: ambil detail satu dosen memuat riwayat tridharma lengkap', functio
                 'bidang_keahlian',
                 'penelitian',
                 'pkm',
+                'luaran',
+                'buku',
+                'hki',
                 'sertifikasi',
             ],
         ]);
+});
+
+test('all supported role-only SSO tokens can read the dosen list and detail', function () {
+    $dosen = Dosen::firstOrFail();
+    $secret = config('jwt.secret', 'secret-key-default-tridharma-akreditasi-pbl-2026-min-32-bytes');
+
+    foreach (['ADMINISTRATOR', 'KAPRODI', 'DOSEN', 'ASESOR'] as $role) {
+        $token = JWT::encode([
+            'role' => $role,
+            'exp' => time() + 3600,
+        ], $secret, 'HS256');
+
+        $this->withToken($token)->getJson('/api/test-auth')
+            ->assertOk()
+            ->assertJsonFragment(['dosen.read']);
+        $this->withToken($token)->getJson('/api/dosen')->assertOk();
+        $this->withToken($token)->getJson("/api/dosen/{$dosen->id_dosen}")->assertOk();
+    }
+});
+
+test('all supported roles receive dosen.read when SSO provides other permissions', function () {
+    $dosen = Dosen::firstOrFail();
+    $secret = config('jwt.secret', 'secret-key-default-tridharma-akreditasi-pbl-2026-min-32-bytes');
+
+    foreach (['ADMINISTRATOR', 'KAPRODI', 'DOSEN', 'ASESOR'] as $role) {
+        $token = JWT::encode([
+            'role' => $role,
+            'permissions' => ['profile.read'],
+            'exp' => time() + 3600,
+        ], $secret, 'HS256');
+
+        $this->withToken($token)->getJson('/api/test-auth')
+            ->assertOk()
+            ->assertJsonFragment(['dosen.read']);
+        $this->withToken($token)->getJson('/api/dosen')->assertOk();
+        $this->withToken($token)->getJson("/api/dosen/{$dosen->id_dosen}")->assertOk();
+    }
 });

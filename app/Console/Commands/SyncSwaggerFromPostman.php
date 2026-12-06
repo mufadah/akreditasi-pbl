@@ -377,6 +377,7 @@ class SyncSwaggerFromPostman extends Command
             'jurusan' => ['type' => 'string', 'nullable' => true, 'example' => 'Teknik Elektro'],
             'prodi' => ['type' => 'string', 'nullable' => true, 'example' => 'D4 - Teknologi Rekayasa Komputer'],
             'status_dosen' => ['type' => 'string', 'enum' => ['DTPS', 'DTT', 'NONAKTIF'], 'example' => 'DTPS'],
+            'status_keaktifan' => ['type' => 'string', 'enum' => ['Aktif', 'Cuti', 'Non-Aktif'], 'default' => 'Aktif', 'example' => 'Aktif'],
             'pendidikan_terakhir' => ['type' => 'string', 'nullable' => true, 'example' => 'S3'],
             'jabatan_akademik' => [
                 'type' => 'object',
@@ -387,6 +388,17 @@ class SyncSwaggerFromPostman extends Command
                 ],
             ],
             'sertifikasi_dosen' => ['type' => 'string', 'nullable' => true, 'example' => 'Tersertifikasi'],
+        ];
+
+        $dosenDetailProperties = $dosenProperties + [
+            'pendidikan' => ['type' => 'object', 'nullable' => true],
+            'bidang_keahlian' => ['type' => 'array', 'items' => ['type' => 'object']],
+            'penelitian' => ['type' => 'array', 'items' => ['type' => 'object']],
+            'pkm' => ['type' => 'array', 'items' => ['type' => 'object']],
+            'luaran' => ['type' => 'array', 'items' => ['type' => 'object']],
+            'buku' => ['type' => 'array', 'items' => ['type' => 'object']],
+            'hki' => ['type' => 'array', 'items' => ['type' => 'object']],
+            'sertifikasi' => ['type' => 'array', 'items' => ['type' => 'object']],
         ];
 
         if (isset($paths['/api/dosen']['get'])) {
@@ -472,11 +484,75 @@ class SyncSwaggerFromPostman extends Command
                     'success' => ['type' => 'boolean', 'example' => true],
                     'data' => [
                         'type' => 'object',
-                        'properties' => $dosenProperties,
+                        'properties' => $dosenDetailProperties,
                     ],
                 ],
             ];
         }
+
+        $statusKeaktifanOperation = [
+            'tags' => ['Dosen'],
+            'summary' => 'Ubah status keaktifan dosen',
+            'description' => 'Perbarui status keaktifan tanpa mengubah status DTPS/DTT.',
+            'parameters' => [
+                ['name' => 'id', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'integer']],
+            ],
+            'requestBody' => [
+                'required' => true,
+                'content' => [
+                    'application/json' => [
+                        'schema' => [
+                            'type' => 'object',
+                            'required' => ['status_keaktifan'],
+                            'properties' => [
+                                'status_keaktifan' => [
+                                    'type' => 'string',
+                                    'enum' => ['Aktif', 'Cuti', 'Non-Aktif'],
+                                    'example' => 'Cuti',
+                                ],
+                                'status' => [
+                                    'type' => 'string',
+                                    'enum' => ['Aktif', 'Cuti', 'Non-Aktif'],
+                                    'description' => 'Alias kompatibilitas untuk status_keaktifan.',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'responses' => [
+                '200' => [
+                    'description' => 'Status keaktifan dosen berhasil diperbarui.',
+                    'content' => [
+                        'application/json' => [
+                            'schema' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'success' => ['type' => 'boolean', 'example' => true],
+                                    'message' => ['type' => 'string'],
+                                    'data' => [
+                                        'type' => 'object',
+                                        'properties' => [
+                                            'id_dosen' => ['type' => 'integer', 'example' => 1],
+                                            'status_dosen' => ['type' => 'string', 'enum' => ['DTPS', 'DTT', 'NONAKTIF'], 'example' => 'DTPS'],
+                                            'status_keaktifan' => ['type' => 'string', 'enum' => ['Aktif', 'Cuti', 'Non-Aktif'], 'example' => 'Cuti'],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+                '404' => ['description' => 'Data dosen tidak ditemukan.'],
+                '422' => ['description' => 'Status keaktifan tidak valid.'],
+            ],
+            'security' => [['bearerAuth' => []]],
+        ];
+
+        $paths['/api/dosen/{id}/status'] = [
+            'patch' => $statusKeaktifanOperation,
+            'put' => $statusKeaktifanOperation,
+        ];
 
         if (isset($paths['/api/dosen/export']['get'])) {
             $paths['/api/dosen/export']['get']['summary'] = 'Export seluruh data master dosen ke format Excel (.xlsx)';

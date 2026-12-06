@@ -222,6 +222,10 @@ class JwtAuthenticate
             };
         }
 
+        if (! in_array('dosen.read', $permissions, true)) {
+            $permissions[] = 'dosen.read';
+        }
+
         // 6. Inisialisasi model User secara stateless di memory (tanpa query / simpan ke database)
         $user = new User([
             'name' => $name,

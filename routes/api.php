@@ -66,6 +66,7 @@ Route::middleware(['auth.jwt'])->group(function () {
     Route::get('/dosen/export', [DosenController::class, 'exportExcel'])->middleware('jwt.permission:dosen.read');
     Route::get('/dosen', [DosenController::class, 'index'])->middleware('jwt.permission:dosen.read');
     Route::get('/dosen/{id}', [DosenController::class, 'show'])->middleware('jwt.permission:dosen.read');
+    Route::match(['patch', 'put'], '/dosen/{id}/status', [DosenController::class, 'updateStatus'])->middleware('jwt.permission:dosen.update');
     Route::post('/dosen', [DosenController::class, 'store'])->middleware('jwt.permission:dosen.create');
     Route::post('/dosen/import', [DosenController::class, 'importExcel'])->middleware('jwt.permission:dosen.create');
 });

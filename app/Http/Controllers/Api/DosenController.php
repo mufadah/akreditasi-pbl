@@ -37,6 +37,8 @@ class DosenController extends Controller
         parameters: [
             new OA\Parameter(name: 'search', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'status_dosen', in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['DTPS', 'DTT', 'NONAKTIF'])),
+            new OA\Parameter(name: 'status_keaktifan', in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'])),
             new OA\Parameter(name: 'per_page', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
@@ -63,6 +65,7 @@ class DosenController extends Controller
                                             new OA\Property(property: 'jurusan', type: 'string', nullable: true, example: 'Teknik Elektro'),
                                             new OA\Property(property: 'prodi', type: 'string', nullable: true, example: 'D4 - Teknologi Rekayasa Komputer'),
                                             new OA\Property(property: 'status_dosen', type: 'string', enum: ['DTPS', 'DTT', 'NONAKTIF'], example: 'DTPS'),
+                                            new OA\Property(property: 'status_keaktifan', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], example: 'Aktif'),
                                             new OA\Property(property: 'pendidikan_terakhir', type: 'string', nullable: true, example: 'S3'),
                                             new OA\Property(
                                                 property: 'jabatan_akademik',
@@ -101,8 +104,13 @@ class DosenController extends Controller
         }
 
         // Filter status dosen (DTPS, DTT, NONAKTIF)
-        if ($status = $request->query('status')) {
-            $query->where('status_dosen', $status);
+        $statusDosen = $request->query('status_dosen', $request->query('status'));
+        if ($statusDosen !== null && $statusDosen !== '') {
+            $query->where('status_dosen', $statusDosen);
+        }
+
+        if ($statusKeaktifan = $request->query('status_keaktifan')) {
+            $query->where('status_keaktifan', $statusKeaktifan);
         }
 
         // Sertakan data yang di-soft-delete jika parameter with_trashed ada
@@ -190,6 +198,7 @@ class DosenController extends Controller
                                 new OA\Property(property: 'nama_dosen', type: 'string', example: 'Dr. Ahmad Dahlan'),
                                 new OA\Property(property: 'email', type: 'string', format: 'email', example: 'ahmad.dahlan@polines.ac.id'),
                                 new OA\Property(property: 'status_dosen', type: 'string', enum: ['DTPS', 'DTT', 'NONAKTIF'], example: 'DTPS'),
+                                new OA\Property(property: 'status_keaktifan', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], example: 'Aktif'),
                                 new OA\Property(
                                     property: 'jabatan_akademik',
                                     type: 'object',
@@ -347,6 +356,8 @@ class DosenController extends Controller
                                 new OA\Property(property: 'jurusan', type: 'string', nullable: true, example: 'Teknik Elektro'),
                                 new OA\Property(property: 'prodi', type: 'string', nullable: true, example: 'D4 - Teknologi Rekayasa Komputer'),
                                 new OA\Property(property: 'status_dosen', type: 'string', enum: ['DTPS', 'DTT', 'NONAKTIF'], example: 'DTPS'),
+                                new OA\Property(property: 'status_keaktifan', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], example: 'Aktif'),
+                                new OA\Property(property: 'pendidikan', type: 'object', nullable: true),
                                 new OA\Property(property: 'pendidikan_terakhir', type: 'string', nullable: true, example: 'S3'),
                                 new OA\Property(
                                     property: 'jabatan_akademik',
@@ -357,6 +368,13 @@ class DosenController extends Controller
                                         new OA\Property(property: 'nama_jabatan', type: 'string', example: 'Lektor Kepala'),
                                     ],
                                 ),
+                                new OA\Property(property: 'bidang_keahlian', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'penelitian', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'pkm', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'luaran', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'buku', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'hki', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'sertifikasi', type: 'array', items: new OA\Items(type: 'object')),
                                 new OA\Property(property: 'sertifikasi_dosen', type: 'string', nullable: true, example: 'Tersertifikasi'),
                             ],
                         ),
@@ -372,8 +390,12 @@ class DosenController extends Controller
             'pendidikan',
             'bidangKeahlian',
             'penelitian.jenisKegiatan',
-            'penelitian.publikasi.jenisLuaran', // Sesuaikan dengan nama relasi publikasi terbaru
+            'penelitian.luaran.jenisLuaran',
             'pkm.jenisKegiatan',
+            'pkm.luaran.jenisLuaran',
+            'luaran.jenisLuaran',
+            'buku',
+            'hki.jenisHki',
             'sertifikasi',
         ])->find($id);
 
@@ -387,6 +409,82 @@ class DosenController extends Controller
         return response()->json([
             'success' => true,
             'data' => $this->addAcademicSummaryAttributes($dosen),
+        ]);
+    }
+
+    #[OA\Patch(
+        path: '/api/dosen/{id}/status',
+        tags: ['Dosen'],
+        summary: 'Ubah status keaktifan dosen',
+        security: [['bearerAuth' => []]],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+        ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                type: 'object',
+                required: ['status_keaktifan'],
+                properties: [
+                    new OA\Property(property: 'status_keaktifan', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], example: 'Cuti'),
+                    new OA\Property(property: 'status', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], nullable: true, description: 'Alias kompatibilitas untuk status_keaktifan.'),
+                ],
+            ),
+        ),
+        responses: [
+            new OA\Response(
+                response: 200,
+                description: 'Status keaktifan dosen berhasil diperbarui.',
+                content: new OA\JsonContent(
+                    type: 'object',
+                    properties: [
+                        new OA\Property(property: 'success', type: 'boolean', example: true),
+                        new OA\Property(property: 'message', type: 'string'),
+                        new OA\Property(
+                            property: 'data',
+                            type: 'object',
+                            properties: [
+                                new OA\Property(property: 'id_dosen', type: 'integer', example: 1),
+                                new OA\Property(property: 'status_dosen', type: 'string', enum: ['DTPS', 'DTT', 'NONAKTIF'], example: 'DTPS'),
+                                new OA\Property(property: 'status_keaktifan', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], example: 'Cuti'),
+                            ],
+                        ),
+                    ],
+                ),
+            ),
+            new OA\Response(response: 404, description: 'Data dosen tidak ditemukan.'),
+            new OA\Response(response: 422, description: 'Status keaktifan tidak valid.'),
+        ],
+    )]
+    public function updateStatus(Request $request, int $id): JsonResponse
+    {
+        $dosen = Dosen::find($id);
+        if (! $dosen) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Data dosen tidak ditemukan.',
+            ], 404);
+        }
+
+        $input = $request->all();
+        if (! array_key_exists('status_keaktifan', $input) && array_key_exists('status', $input)) {
+            $input['status_keaktifan'] = $input['status'];
+        }
+
+        $validated = Validator::make($input, [
+            'status_keaktifan' => 'required|string|in:Aktif,Cuti,Non-Aktif',
+        ])->validate();
+
+        $dosen->update($validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Status keaktifan dosen berhasil diperbarui.',
+            'data' => [
+                'id_dosen' => $dosen->id_dosen,
+                'status_dosen' => $dosen->status_dosen,
+                'status_keaktifan' => $dosen->status_keaktifan,
+            ],
         ]);
     }
 
