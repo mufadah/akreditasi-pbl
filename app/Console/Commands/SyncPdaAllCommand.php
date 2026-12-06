@@ -5,8 +5,8 @@ namespace App\Console\Commands;
 use App\Exceptions\PdaBlockedException;
 use App\Models\Luaran;
 use App\Services\PdaBrowserFetchService;
+use App\Services\PdaDosenMasterSyncService;
 use App\Services\PdaPublikasiSyncService;
-use App\Services\PdaSyncService;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -14,32 +14,31 @@ use Illuminate\Http\Client\ConnectionException;
 use RuntimeException;
 
 #[Signature('pda:sync-all {--prodi=Teknologi Rekayasa Komputer : Nama program studi} {--file= : Impor publikasi dari file JSON hasil scripts/pda-fetch-publikasi.mjs} {--compact : Mode ringkas tanpa log rincian per publikasi} {--no-browser : Jangan otomatis ambil data lewat Chrome saat Cloudflare memblokir} {--no-doi : Jangan cari DOI publikasi baru} {--doi-sleep=200 : Jeda pencarian DOI dalam milidetik}')]
-#[Description('Satu perintah otomatis: impor master dosen TRK & pengajar luar, lalu sinkronisasi seluruh publikasi PDA')]
+#[Description('Sinkronisasi master dosen dan seluruh publikasi PDA, dengan opsi impor file dan fallback browser')]
 class SyncPdaAllCommand extends Command
 {
-    public function handle(PdaSyncService $dosenService, PdaPublikasiSyncService $publikasiService): int
+    public function handle(PdaDosenMasterSyncService $dosenMasterService, PdaPublikasiSyncService $publikasiService): int
     {
         $this->info('========================================================');
         $this->info('  SINKRONISASI OTOMATIS PDA POLINES (DOSEN & PUBLIKASI)  ');
         $this->info('========================================================');
 
-        $prodi = (string) ($this->option('prodi') ?: 'Teknologi Rekayasa Komputer');
         $isCompact = (bool) $this->option('compact');
 
-        // 1. Impor & Sinkronisasi Dosen TRK + Pengajar Luar TRK (Siklus Semesteran)
+        // 1. Sinkronisasi master dosen PDA
         $this->newLine();
-        $this->line("1. Mengimpor master dosen prodi [{$prodi}] dan pengajar luar...");
+        $this->line('1. Menyinkronkan master dosen PDA...');
         try {
-            $dosenRes = $dosenService->importDosenMasterList(
-                prodi: $prodi,
-                includePengajarLuar: true
-            );
-            $this->info("   ✔ Dosen diproses  : {$dosenRes['total_dataset']}");
-            $this->info("   ✔ Dosen ditambah  : {$dosenRes['created']}");
-            $this->info("   ✔ Dosen diperbarui : {$dosenRes['updated']}");
-        } catch (\Throwable $e) {
-            $this->warn("   ⚠ Gagal sinkron master dosen (menggunakan data database): {$e->getMessage()}");
+            $dosenRes = $dosenMasterService->sync();
+        } catch (ConnectionException|RuntimeException $exception) {
+            $this->error("   ✘ Gagal sinkron master dosen: {$exception->getMessage()}");
+
+            return self::FAILURE;
         }
+        $this->info("   ✔ Dosen ditambah  : {$dosenRes['created']}");
+        $this->info("   ✔ Dosen diperbarui: {$dosenRes['updated']}");
+        $this->info("   ✔ Jabatan diisi   : {$dosenRes['updated_jabatan']}");
+        $this->info("   ✔ Homebase diisi  : {$dosenRes['updated_homebase']}");
 
         // 2. Sinkronisasi Publikasi PDA (Siklus 3 Bulanan / Berkala)
         $this->newLine();
@@ -132,7 +131,7 @@ class SyncPdaAllCommand extends Command
                     array_values($byDosen)
                 );
             }
-        } catch (ConnectionException|RuntimeException $e) {
+        } catch (PdaBlockedException|ConnectionException|RuntimeException $e) {
             $this->error("   ✘ Gagal sinkronisasi publikasi: {$e->getMessage()}");
 
             return self::FAILURE;

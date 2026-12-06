@@ -491,6 +491,7 @@ class PdaDosenMasterSyncService
                 'id_jabatan' => $position->id_jabatan,
                 'id_pendidikan' => $educationId,
                 'status_dosen' => $status,
+                'status_keaktifan' => 'Aktif',
                 ...$this->homebaseAttributes($lecturer),
             ]
         );

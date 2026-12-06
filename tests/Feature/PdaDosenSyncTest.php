@@ -27,6 +27,7 @@ test('pda enrichment only updates default positions and appends unmatched target
         'nuptk' => '198001012005011001',
         'email' => 'existing-nip@example.test',
         'status_dosen' => 'DTT',
+        'status_keaktifan' => 'Cuti',
     ]);
     $existingByNidn = Dosen::create([
         'id_jabatan' => $defaultPosition->id_jabatan,
@@ -54,6 +55,7 @@ test('pda enrichment only updates default positions and appends unmatched target
         'nuptk' => '198301012008011004',
         'email' => 'protected@example.test',
         'status_dosen' => 'DTT',
+        'status_keaktifan' => 'Non-Aktif',
     ]);
 
     $lecturers = [
@@ -199,6 +201,7 @@ test('pda enrichment only updates default positions and appends unmatched target
         ->and($existingByNip->fresh()->nama_dosen)->toBe('Nama Lokal Dengan NIP')
         ->and($existingByNip->fresh()->email)->toBe('existing-nip@example.test')
         ->and($existingByNip->fresh()->status_dosen)->toBe('DTT')
+        ->and($existingByNip->fresh()->status_keaktifan)->toBe('Cuti')
         ->and($existingByNip->fresh()->jurusan)->toBe('Teknik Elektro')
         ->and($existingByNip->fresh()->prodi)->toBe('D3 - Akuntansi')
         ->and($existingByNidn->fresh()->jabatanAkademik->nama_jabatan)->toBe('Asisten Ahli')
@@ -206,22 +209,26 @@ test('pda enrichment only updates default positions and appends unmatched target
         ->and($existingByNidn->fresh()->email)->toBe('existing-nidn@example.test')
         ->and($existingByNidn->fresh()->jurusan)->toBe('Akuntansi')
         ->and($existingByName->fresh()->jabatanAkademik->nama_jabatan)->toBe('Lektor Kepala')
-        ->and($protectedDosen->fresh()->jabatanAkademik->nama_jabatan)->toBe('Lektor');
+        ->and($protectedDosen->fresh()->jabatanAkademik->nama_jabatan)->toBe('Lektor')
+        ->and($protectedDosen->fresh()->status_keaktifan)->toBe('Non-Aktif');
 
     $this->assertDatabaseHas('dosen', [
         'nidn' => '2000000001',
         'status_dosen' => 'DTPS',
+        'status_keaktifan' => 'Aktif',
         'jurusan' => 'Teknik Elektro',
         'prodi' => 'D4 - Teknologi Rekayasa Komputer',
     ]);
     $this->assertDatabaseHas('dosen', [
         'nidn' => '2000000002',
         'status_dosen' => 'DTPS',
+        'status_keaktifan' => 'Aktif',
         'prodi' => 'D3 - Teknik Informatika',
     ]);
     $this->assertDatabaseHas('dosen', [
         'nidn' => '2000000003',
         'status_dosen' => 'DTT',
+        'status_keaktifan' => 'Aktif',
         'jurusan' => 'Administrasi Bisnis',
         'prodi' => 'D3 - Administrasi Bisnis',
     ]);

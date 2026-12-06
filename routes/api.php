@@ -61,17 +61,14 @@ Route::middleware(['auth.jwt'])->group(function () {
     });
 });
 
-// 1. CRUD Master Dosen (Diproteksi Granular oleh Permission JWT SSO K1)
+// 1. Master Dosen (Diproteksi Granular oleh Permission JWT SSO K1)
 Route::middleware(['auth.jwt'])->group(function () {
     Route::get('/dosen/export', [DosenController::class, 'exportExcel'])->middleware('jwt.permission:dosen.read');
     Route::get('/dosen', [DosenController::class, 'index'])->middleware('jwt.permission:dosen.read');
     Route::get('/dosen/{id}', [DosenController::class, 'show'])->middleware('jwt.permission:dosen.read');
+    Route::match(['patch', 'put'], '/dosen/{id}/status', [DosenController::class, 'updateStatus'])->middleware('jwt.permission:dosen.update');
     Route::post('/dosen', [DosenController::class, 'store'])->middleware('jwt.permission:dosen.create');
     Route::post('/dosen/import', [DosenController::class, 'importExcel'])->middleware('jwt.permission:dosen.create');
-    Route::match(['put', 'patch'], '/dosen/{id}', [DosenController::class, 'update'])->middleware('jwt.permission:dosen.update');
-    Route::delete('/dosen/{id}', [DosenController::class, 'destroy'])->middleware('jwt.permission:dosen.delete');
-    Route::match(['post', 'delete'], '/dosen/{id}/nonaktifkan', [DosenController::class, 'destroy'])->middleware('jwt.permission:dosen.delete');
-    Route::post('/dosen/{id}/restore', [DosenController::class, 'restore'])->middleware('jwt.permission:dosen.delete');
 });
 
 // 2. Menu Master Data Lainnya (Khusus Administrator)

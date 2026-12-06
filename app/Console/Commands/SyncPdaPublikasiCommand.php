@@ -101,7 +101,7 @@ class SyncPdaPublikasiCommand extends Command
                     $result = $syncService->syncFromFile($fetchedFile, $year, $onItem);
                 }
             }
-        } catch (ConnectionException|RuntimeException $exception) {
+        } catch (PdaBlockedException|ConnectionException|RuntimeException $exception) {
             $this->error('Sinkronisasi publikasi PDA gagal: '.$exception->getMessage());
 
             return self::FAILURE;
