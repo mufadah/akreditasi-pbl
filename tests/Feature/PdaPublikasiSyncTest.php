@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 
 use App\Models\Dosen;
 use App\Models\JenisLuaran;
@@ -27,6 +27,14 @@ test('pda publication sync imports matching lecturer publications and uses the r
     ]);
 
     Http::fake(function (Request $request) {
+        if (str_contains($request->url(), 'api.crossref.org')) {
+            return Http::response(['message' => ['items' => []]]);
+        }
+
+        if (str_contains($request->url(), 'api.openalex.org')) {
+            return Http::response(['results' => []]);
+        }
+
         parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
 
         if ((int) ($query['page'] ?? 0) === 1) {
@@ -124,6 +132,14 @@ test('pda publication sync matches authors by nidn and name and skips outsiders 
     ];
 
     Http::fake(function (Request $request) use ($publications) {
+        if (str_contains($request->url(), 'api.crossref.org')) {
+            return Http::response(['message' => ['items' => []]]);
+        }
+
+        if (str_contains($request->url(), 'api.openalex.org')) {
+            return Http::response(['results' => []]);
+        }
+
         parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
 
         return Http::response([
@@ -181,6 +197,14 @@ test('pda publication sync maps proceedings link aliases to tautan_seminar', fun
     unset($publication);
 
     Http::fake(function (Request $request) use ($publications) {
+        if (str_contains($request->url(), 'api.crossref.org')) {
+            return Http::response(['message' => ['items' => []]]);
+        }
+
+        if (str_contains($request->url(), 'api.openalex.org')) {
+            return Http::response(['results' => []]);
+        }
+
         parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
 
         return Http::response([
@@ -239,6 +263,8 @@ test('pda publication sync rejects invalid options and reports remote errors', f
         ->assertExitCode(2);
 
     Http::fake([
+        'https://api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'https://api.openalex.org/*' => Http::response(['results' => []]),
         'https://pda.polines.ac.id/internal/publikasi/list*' => Http::response([], 503),
     ]);
 
@@ -247,8 +273,144 @@ test('pda publication sync rejects invalid options and reports remote errors', f
         ->assertExitCode(1);
 });
 
+test('pda publication sync reports a cloudflare challenge with the browser fetch workaround', function () {
+    Http::fake([
+        'https://api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'https://api.openalex.org/*' => Http::response(['results' => []]),
+        'https://pda.polines.ac.id/internal/publikasi/list*' => Http::response(
+            '<html><head><title>Just a moment...</title></head><body>cf_chl</body></html>',
+            403
+        ),
+    ]);
+
+    $this->artisan('pda:sync-publikasi --pages=1 --no-browser')
+        ->expectsOutputToContain('Cloudflare challenge')
+        ->assertExitCode(1);
+});
+
+test('pda publication sync imports publications from a json file without network access', function () {
+    Http::fake();
+
+    $dosen = Dosen::create([
+        'id_jabatan' => 1,
+        'id_pendidikan' => 1,
+        'nama_dosen' => 'Dosen File Test',
+        'nidn' => '0066778899',
+        'nuptk' => '198901012005011005',
+        'email' => 'file-test@polines.ac.id',
+        'status_dosen' => 'DTPS',
+    ]);
+
+    $file = tempnam(sys_get_temp_dir(), 'pda-publikasi-');
+    file_put_contents($file, json_encode([
+        'pages' => [
+            [
+                'data' => [
+                    [
+                        'judul' => 'Publikasi Dari File 2025',
+                        'jenis_publikasi' => 'Jurnal nasional terakreditasi',
+                        'kategori_kegiatan' => 'Jurnal nasional terakreditasi',
+                        'tahun' => 2025,
+                        'tanggal' => '2025-03-10',
+                        'doi' => '10.1234/file.2025',
+                        'tautan' => 'https://example.test/file',
+                        'dosen' => ['nip' => '198901012005011005', 'nama' => 'Dosen File Test'],
+                    ],
+                    [
+                        'judul' => 'Publikasi Dari File 2020',
+                        'jenis_publikasi' => 'Jurnal nasional terakreditasi',
+                        'tahun' => 2020,
+                        'dosen' => ['nip' => '198901012005011005', 'nama' => 'Dosen File Test'],
+                    ],
+                ],
+            ],
+            [
+                'data' => [
+                    [
+                        'judul' => 'Publikasi Dari File Halaman Dua',
+                        'jenis_publikasi' => 'Prosiding Seminar Internasional',
+                        'tahun' => 2025,
+                        'tanggal' => '2025-08-01',
+                        'dosen' => ['nip' => '198901012005011005', 'nama' => 'Dosen File Test'],
+                    ],
+                ],
+            ],
+        ],
+    ]));
+
+    try {
+        $fileArg = str_replace('\\', '/', $file);
+        $this->artisan('pda:sync-publikasi --file='.$fileArg.' --year=2025')
+            ->expectsOutputToContain('Mengimpor publikasi dari file')
+            ->expectsOutputToContain('Halaman diproses: 2')
+            ->assertSuccessful();
+    } finally {
+        @unlink($file);
+    }
+
+    
+
+    expect(Luaran::query()->where('nama_jurnal', 'Publikasi Dari File 2025')->value('id_dosen'))->toBe($dosen->id_dosen)
+        ->and(Luaran::query()->where('nama_prosiding', 'Publikasi Dari File Halaman Dua')->exists())->toBeTrue()
+        ->and(Luaran::query()->where('nama_jurnal', 'Publikasi Dari File 2020')->exists())->toBeFalse();
+});
+
+test('pda publication sync fills doi for newly imported publications in one command', function () {
+    $dosen = Dosen::create([
+        'id_jabatan' => 1,
+        'id_pendidikan' => 1,
+        'nama_dosen' => 'Dosen DOI Otomatis',
+        'nidn' => '0077889900',
+        'nuptk' => '199202022020012002',
+        'email' => 'doi-otomatis@polines.ac.id',
+        'status_dosen' => 'DTPS',
+    ]);
+
+    $file = tempnam(sys_get_temp_dir(), 'pda-doi-sync-');
+    file_put_contents($file, json_encode([
+        'pages' => [[
+            'data' => [[
+                'judul' => 'Optimasi Algoritma Deteksi Intrusi Pada Jaringan Komputer',
+                'jenis_publikasi' => 'Jurnal nasional terakreditasi',
+                'tahun' => 2025,
+                'tanggal' => '2025-04-02',
+                'dosen' => ['nip' => '199202022020012002', 'nama' => 'Dosen DOI Otomatis'],
+            ]],
+        ]],
+    ]));
+
+    Http::fake([
+        'api.crossref.org/*' => Http::response([
+            'message' => [
+                'items' => [[
+                    'DOI' => '10.1234/otomatis.2025',
+                    'title' => ['Optimasi Algoritma Deteksi Intrusi pada Jaringan Komputer'],
+                    'issued' => ['date-parts' => [[2025]]],
+                ]],
+            ],
+        ]),
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
+    ]);
+
+    try {
+        $this->artisan('pda:sync-publikasi --file='.str_replace('\\', '/', $file))
+            ->expectsOutputToContain('Mencari DOI publikasi baru')
+            ->assertSuccessful();
+    } finally {
+        @unlink($file);
+    }
+
+    $luaran = Luaran::query()->where('nama_jurnal', 'Optimasi Algoritma Deteksi Intrusi Pada Jaringan Komputer')->first();
+
+    expect($luaran)->not->toBeNull()
+        ->and($luaran->id_dosen)->toBe($dosen->id_dosen)
+        ->and($luaran->doi)->toBe('10.1234/otomatis.2025');
+});
+
 test('pda publication sync with --import-dosen imports trk and outside teaching lecturers before syncing publications', function () {
     Http::fake([
+        'https://api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'https://api.openalex.org/*' => Http::response(['results' => []]),
         'https://pda.polines.ac.id/dosen?page=*' => Http::response([
             'current_page' => 1,
             'last_page' => 1,
@@ -308,6 +470,8 @@ test('pda publication sync with --import-dosen imports trk and outside teaching 
 
 test('pda:sync-all command runs zero-config sync for both lecturers and publications', function () {
     Http::fake([
+        'https://api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'https://api.openalex.org/*' => Http::response(['results' => []]),
         'https://pda.polines.ac.id/dosen?page=*' => Http::response([
             'current_page' => 1,
             'last_page' => 1,
@@ -362,3 +526,4 @@ test('pda:sync-all command runs zero-config sync for both lecturers and publicat
     expect($luaran)->not->toBeNull()
         ->and($luaran->id_dosen)->toBe($dosen->id_dosen);
 });
+

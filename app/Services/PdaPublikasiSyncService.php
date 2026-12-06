@@ -2,11 +2,13 @@
 
 namespace App\Services;
 
+use App\Exceptions\PdaBlockedException;
 use App\Models\Dosen;
 use App\Models\JenisLuaran;
 use App\Models\Luaran;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -102,6 +104,15 @@ class PdaPublikasiSyncService
 
             if (! $response || ! $response->successful()) {
                 $status = $response ? $response->status() : 'timeout';
+
+                if ($this->isCloudflareChallenge($response)) {
+                    throw new PdaBlockedException(
+                        "PDA memblokir akses otomatis (Cloudflare challenge, HTTP {$status}) pada halaman {$page}. "
+                        .'Ambil data lewat browser dengan `node scripts/pda-fetch-publikasi.mjs`, '
+                        .'lalu impor dengan `php artisan pda:sync-publikasi --file=storage/app/pda/publikasi.json`.'
+                    );
+                }
+
                 throw new RuntimeException("PDA mengembalikan HTTP {$status} pada halaman {$page}.");
             }
 
@@ -113,129 +124,219 @@ class PdaPublikasiSyncService
             }
 
             foreach ($items as $item) {
-                if (! is_array($item) || ! $this->matchesYear($item, $year)) {
+                if (! is_array($item)) {
                     $result['skipped']++;
 
                     continue;
                 }
 
-                $title = $this->stringValue($this->firstValue($item, [
-                    'judul',
-                    'title',
-                    'judul_publikasi',
-                    'nama_publikasi',
-                    'publication_title',
-                ]));
-
-                if ($title === '') {
-                    $result['skipped']++;
-
-                    continue;
-                }
-
-                $dosen = $this->findDosen($item);
-                $type = $this->publicationType($item);
-
-                if (! $dosen || ! $type) {
-                    $result['skipped']++;
-
-                    continue;
-                }
-
-                $date = $this->publicationDate($item);
-                $publicationYear = $this->publicationYear($item, $date);
-
-                if ($this->titleExists($title)) {
-                    $result['already_exists']++;
-
-                    if ($onItem !== null) {
-                        $onItem([
-                            'status' => 'exists',
-                            'dosen' => $dosen,
-                            'type' => $type,
-                            'year' => $publicationYear,
-                            'title' => $title,
-                            'page' => $page,
-                        ]);
-                    }
-
-                    continue;
-                }
-
-                $cacheKey = "{$type['name']}|{$type['index']}";
-                $jenisLuaran = $this->cachedJenisLuaran[$cacheKey] ??= JenisLuaran::firstOrCreate([
-                    'nama_jenis_luaran' => $type['name'],
-                    'indeks' => $type['index'],
-                ]);
-
-                $doi = $this->stringValue($this->firstValue($item, ['doi', 'DOI']));
-                $urlFields = [
-                    'url',
-                    'tautan',
-                    'link',
-                    'url_publikasi',
-                    'tautan_publikasi',
-                ];
-                if ($type['kind'] === 'proceedings') {
-                    $urlFields = [
-                        'tautan_prosiding',
-                        'url_prosiding',
-                        'link_prosiding',
-                        ...$urlFields,
-                    ];
-                }
-                $url = $this->stringValue($this->firstValue($item, $urlFields));
-                $data = [
-                    'id_dosen' => $dosen->id_dosen,
-                    'id_jenis_luaran' => $jenisLuaran->id_jenis_luaran,
-                    'tahun_terbit' => $publicationYear,
-                ];
-
-                if ($type['kind'] === 'book') {
-                    $data += [
-                        'judul_buku' => $title,
-                        'isbn' => $this->nullableString($this->firstValue($item, ['isbn', 'ISBN'])),
-                        'penerbit_buku' => $this->nullableString($this->firstValue($item, ['penerbit', 'publisher'])),
-                        'jenis_buku' => str_contains(strtolower($type['classification']), 'monograf') ? 'Buku Monograf' : 'Buku Ajar',
-                        'tanggal_terbit' => $date,
-                        'tautan_buku' => $url !== '' ? $url : null,
-                    ];
-                } elseif ($type['kind'] === 'proceedings') {
-                    $data += [
-                        'nama_seminar' => $this->nullableString($this->firstValue($item, ['nama_seminar', 'seminar'])) ?? $title,
-                        'nama_prosiding' => $title,
-                        'tanggal_seminar' => $date,
-                        'doi_prosiding' => $doi !== '' ? $doi : null,
-                        'tautan_seminar' => $url !== '' ? $url : null,
-                    ];
-                } else {
-                    $data += [
-                        'nama_jurnal' => $title,
-                        'tanggal_terbit' => $date,
-                        'doi' => $doi !== '' ? $doi : null,
-                        'indeksasi' => $type['classification'],
-                        'tautan_jurnal' => $url !== '' ? $url : null,
-                    ];
-                }
-
-                Luaran::create($data);
-                $this->cachedTitles[mb_strtolower(trim($title))] = true;
-                $result['created']++;
-
-                if ($onItem !== null) {
-                    $onItem([
-                        'status' => 'created',
-                        'dosen' => $dosen,
-                        'type' => $type,
-                        'year' => $publicationYear,
-                        'title' => $title,
-                        'page' => $page,
-                    ]);
-                }
+                $this->ingestPublication($item, $year, $onItem, $result, $page);
             }
         }
 
         return $result;
+    }
+
+    /**
+     * Impor publikasi dari file JSON (hasil `node scripts/pda-fetch-publikasi.mjs`)
+     * tanpa mengakses jaringan, untuk dipakai saat PDA memblokir akses otomatis.
+     *
+     * @param  (callable(array{status: string, dosen: Dosen, type: array{kind: string, name: string, index: ?string, classification: string}, year: ?int, title: string, page: int}): void)|null  $onItem
+     * @return array{pages: int, created: int, already_exists: int, skipped: int}
+     */
+    public function syncFromFile(string $path, ?string $year = null, ?callable $onItem = null): array
+    {
+        if (! is_file($path)) {
+            throw new RuntimeException("File publikasi tidak ditemukan: {$path}");
+        }
+
+        $contents = file_get_contents($path);
+        $payload = is_string($contents) ? json_decode($contents, true) : null;
+
+        if (! is_array($payload)) {
+            throw new RuntimeException("File publikasi bukan JSON yang valid: {$path}");
+        }
+
+        $this->loadCaches();
+
+        $result = [
+            'pages' => 0,
+            'created' => 0,
+            'already_exists' => 0,
+            'skipped' => 0,
+        ];
+
+        $pages = isset($payload['pages']) && is_array($payload['pages']) ? $payload['pages'] : [$payload];
+
+        foreach (array_values($pages) as $index => $pagePayload) {
+            if (! is_array($pagePayload)) {
+                $result['skipped']++;
+
+                continue;
+            }
+
+            $items = $this->publicationRows($pagePayload);
+            $result['pages']++;
+            $pageNumber = $index + 1;
+
+            foreach ($items as $item) {
+                if (! is_array($item)) {
+                    $result['skipped']++;
+
+                    continue;
+                }
+
+                $this->ingestPublication($item, $year, $onItem, $result, $pageNumber);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     * @param  (callable(array{status: string, dosen: Dosen, type: array{kind: string, name: string, index: ?string, classification: string}, year: ?int, title: string, page: int}): void)|null  $onItem
+     * @param  array{pages: int, created: int, already_exists: int, skipped: int}  $result
+     */
+    private function ingestPublication(array $item, ?string $year, ?callable $onItem, array &$result, int $page): void
+    {
+        if (! $this->matchesYear($item, $year)) {
+            $result['skipped']++;
+
+            return;
+        }
+
+        $title = $this->stringValue($this->firstValue($item, [
+            'judul',
+            'title',
+            'judul_publikasi',
+            'nama_publikasi',
+            'publication_title',
+        ]));
+
+        if ($title === '') {
+            $result['skipped']++;
+
+            return;
+        }
+
+        $dosen = $this->findDosen($item);
+        $type = $this->publicationType($item);
+
+        if (! $dosen || ! $type) {
+            $result['skipped']++;
+
+            return;
+        }
+
+        $date = $this->publicationDate($item);
+        $publicationYear = $this->publicationYear($item, $date);
+
+        if ($this->titleExists($title)) {
+            $result['already_exists']++;
+
+            if ($onItem !== null) {
+                $onItem([
+                    'status' => 'exists',
+                    'dosen' => $dosen,
+                    'type' => $type,
+                    'year' => $publicationYear,
+                    'title' => $title,
+                    'page' => $page,
+                ]);
+            }
+
+            return;
+        }
+
+        $cacheKey = "{$type['name']}|{$type['index']}";
+        $jenisLuaran = $this->cachedJenisLuaran[$cacheKey] ??= JenisLuaran::firstOrCreate([
+            'nama_jenis_luaran' => $type['name'],
+            'indeks' => $type['index'],
+        ]);
+
+        $doi = $this->stringValue($this->firstValue($item, ['doi', 'DOI']));
+        $urlFields = [
+            'url',
+            'tautan',
+            'link',
+            'url_publikasi',
+            'tautan_publikasi',
+        ];
+        if ($type['kind'] === 'proceedings') {
+            $urlFields = [
+                'tautan_prosiding',
+                'url_prosiding',
+                'link_prosiding',
+                ...$urlFields,
+            ];
+        }
+        $url = $this->stringValue($this->firstValue($item, $urlFields));
+        $data = [
+            'id_dosen' => $dosen->id_dosen,
+            'id_jenis_luaran' => $jenisLuaran->id_jenis_luaran,
+            'tahun_terbit' => $publicationYear,
+        ];
+
+        if ($type['kind'] === 'book') {
+            $data += [
+                'judul_buku' => $title,
+                'isbn' => $this->nullableString($this->firstValue($item, ['isbn', 'ISBN'])),
+                'penerbit_buku' => $this->nullableString($this->firstValue($item, ['penerbit', 'publisher'])),
+                'jenis_buku' => str_contains(strtolower($type['classification']), 'monograf') ? 'Buku Monograf' : 'Buku Ajar',
+                'tanggal_terbit' => $date,
+                'tautan_buku' => $url !== '' ? $url : null,
+            ];
+        } elseif ($type['kind'] === 'proceedings') {
+            $data += [
+                'nama_seminar' => $this->nullableString($this->firstValue($item, ['nama_seminar', 'seminar'])) ?? $title,
+                'nama_prosiding' => $title,
+                'tanggal_seminar' => $date,
+                'doi_prosiding' => $doi !== '' ? $doi : null,
+                'tautan_seminar' => $url !== '' ? $url : null,
+            ];
+        } else {
+            $data += [
+                'nama_jurnal' => $title,
+                'tanggal_terbit' => $date,
+                'doi' => $doi !== '' ? $doi : null,
+                'indeksasi' => $type['classification'],
+                'tautan_jurnal' => $url !== '' ? $url : null,
+            ];
+        }
+
+        Luaran::create($data);
+        $this->cachedTitles[mb_strtolower(trim($title))] = true;
+        $result['created']++;
+
+        if ($onItem !== null) {
+            $onItem([
+                'status' => 'created',
+                'dosen' => $dosen,
+                'type' => $type,
+                'year' => $publicationYear,
+                'title' => $title,
+                'page' => $page,
+            ]);
+        }
+    }
+
+    /**
+     * Cek apakah respons berupa halaman Cloudflare challenge, bukan data publikasi.
+     */
+    private function isCloudflareChallenge(?Response $response): bool
+    {
+        if (! $response) {
+            return false;
+        }
+
+        $body = $response->body();
+
+        return $response->status() === 403
+            && (str_contains($body, 'Just a moment')
+                || str_contains($body, 'cf_chl')
+                || str_contains($body, 'cf-mitigated')
+                || $response->header('cf-mitigated') !== '');
     }
 
     /**

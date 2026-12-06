@@ -2,7 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Exceptions\PdaBlockedException;
 use App\Models\Luaran;
+use App\Services\PdaBrowserFetchService;
 use App\Services\PdaPublikasiSyncService;
 use App\Services\PdaSyncService;
 use Illuminate\Console\Attributes\Description;
@@ -11,7 +13,7 @@ use Illuminate\Console\Command;
 use Illuminate\Http\Client\ConnectionException;
 use RuntimeException;
 
-#[Signature('pda:sync-all {--prodi=Teknologi Rekayasa Komputer : Nama program studi} {--compact : Mode ringkas tanpa log rincian per publikasi}')]
+#[Signature('pda:sync-all {--prodi=Teknologi Rekayasa Komputer : Nama program studi} {--file= : Impor publikasi dari file JSON hasil scripts/pda-fetch-publikasi.mjs} {--compact : Mode ringkas tanpa log rincian per publikasi} {--no-browser : Jangan otomatis ambil data lewat Chrome saat Cloudflare memblokir} {--no-doi : Jangan cari DOI publikasi baru} {--doi-sleep=200 : Jeda pencarian DOI dalam milidetik}')]
 #[Description('Satu perintah otomatis: impor master dosen TRK & pengajar luar, lalu sinkronisasi seluruh publikasi PDA')]
 class SyncPdaAllCommand extends Command
 {
@@ -48,46 +50,70 @@ class SyncPdaAllCommand extends Command
 
         $byDosen = [];
 
+        $fileOption = $this->option('file');
+        $filePath = is_string($fileOption) && $fileOption !== '' ? $this->resolvePath($fileOption) : null;
+
+        if ($filePath !== null) {
+            $this->info("   Mengimpor publikasi dari file: {$filePath}");
+        }
+
+        $lastLuaranId = (int) (Luaran::max('id_luaran') ?? 0);
+
         try {
-            $pubRes = $publikasiService->sync(
-                maxPages: 50,
-                onItem: function (array $item) use ($isCompact, &$byDosen) {
-                    $nama = $item['dosen']->nama_dosen;
-                    $statusDosen = $item['dosen']->status_dosen ?? 'DTPS';
+            $onItem = function (array $item) use ($isCompact, &$byDosen) {
+                $nama = $item['dosen']->nama_dosen;
+                $statusDosen = $item['dosen']->status_dosen ?? 'DTPS';
 
-                    $byDosen[$nama] ??= [
-                        'nama' => $nama,
-                        'status' => $statusDosen,
-                        'total' => 0,
-                        'scopus' => 0,
-                        'sinta' => 0,
-                        'prosiding' => 0,
-                        'buku' => 0,
-                    ];
-                    $byDosen[$nama]['total']++;
+                $byDosen[$nama] ??= [
+                    'nama' => $nama,
+                    'status' => $statusDosen,
+                    'total' => 0,
+                    'scopus' => 0,
+                    'sinta' => 0,
+                    'prosiding' => 0,
+                    'buku' => 0,
+                ];
+                $byDosen[$nama]['total']++;
 
-                    $kind = $item['type']['kind'] ?? '';
-                    $typeName = $item['type']['name'] ?? '';
-                    if (str_contains(strtolower($typeName), 'internasional bereputasi')) {
-                        $byDosen[$nama]['scopus']++;
-                    } elseif (str_contains(strtolower($typeName), 'nasional terakreditasi')) {
-                        $byDosen[$nama]['sinta']++;
-                    } elseif ($kind === 'proceedings') {
-                        $byDosen[$nama]['prosiding']++;
-                    } elseif ($kind === 'book') {
-                        $byDosen[$nama]['buku']++;
-                    }
-
-                    if (! $isCompact) {
-                        $badge = $item['status'] === 'created'
-                            ? '<fg=green;options=bold>[BARU]</>'
-                            : '<fg=cyan>[ADA]</>';
-                        $tahun = $item['year'] ?? '-';
-                        $this->line("   {$badge} [{$statusDosen}] <options=bold>{$nama}</> ({$tahun}) - {$typeName}");
-                        $this->line("         <fg=gray>↳ \"{$item['title']}\"</>");
-                    }
+                $kind = $item['type']['kind'] ?? '';
+                $typeName = $item['type']['name'] ?? '';
+                if (str_contains(strtolower($typeName), 'internasional bereputasi')) {
+                    $byDosen[$nama]['scopus']++;
+                } elseif (str_contains(strtolower($typeName), 'nasional terakreditasi')) {
+                    $byDosen[$nama]['sinta']++;
+                } elseif ($kind === 'proceedings') {
+                    $byDosen[$nama]['prosiding']++;
+                } elseif ($kind === 'book') {
+                    $byDosen[$nama]['buku']++;
                 }
-            );
+
+                if (! $isCompact) {
+                    $badge = $item['status'] === 'created'
+                        ? '<fg=green;options=bold>[BARU]</>'
+                        : '<fg=cyan>[ADA]</>';
+                    $tahun = $item['year'] ?? '-';
+                    $this->line("   {$badge} [{$statusDosen}] <options=bold>{$nama}</> ({$tahun}) - {$typeName}");
+                    $this->line("         <fg=gray>↳ \"{$item['title']}\"</>");
+                }
+            };
+
+            if ($filePath !== null) {
+                $pubRes = $publikasiService->syncFromFile($filePath, null, $onItem);
+            } else {
+                try {
+                    $pubRes = $publikasiService->sync(maxPages: 50, onItem: $onItem);
+                } catch (PdaBlockedException $blocked) {
+                    if ($this->option('no-browser')) {
+                        throw $blocked;
+                    }
+
+                    $this->warn('   ⚠ Cloudflare memblokir akses langsung. Mengambil data lewat Chrome (butuh beberapa saat)...');
+                    $fetchedFile = app(PdaBrowserFetchService::class)->fetch();
+                    $this->info("   Data browser tersimpan di: {$fetchedFile}");
+
+                    $pubRes = $publikasiService->syncFromFile($fetchedFile, null, $onItem);
+                }
+            }
 
             $this->newLine();
             $totalLuaran = Luaran::count();
@@ -112,9 +138,28 @@ class SyncPdaAllCommand extends Command
             return self::FAILURE;
         }
 
+        if (! $this->option('no-doi') && Luaran::query()->where('id_luaran', '>', $lastLuaranId)->exists()) {
+            $this->newLine();
+            $this->info('3. Mencari DOI publikasi baru lewat Crossref...');
+            $this->call('luaran:enrich-doi', [
+                '--after-id' => $lastLuaranId,
+                '--ringkas' => true,
+                '--sleep' => (int) $this->option('doi-sleep'),
+            ]);
+        }
+
         $this->newLine();
         $this->info('✔ Seluruh proses sinkronisasi PDA selesai dengan sukses.');
 
         return self::SUCCESS;
+    }
+
+    private function resolvePath(string $path): string
+    {
+        $isAbsolute = str_starts_with($path, '/')
+            || str_starts_with($path, '\\')
+            || preg_match('/^[A-Za-z]:[\\\\\\/]/', $path) === 1;
+
+        return $isAbsolute ? $path : base_path($path);
     }
 }
