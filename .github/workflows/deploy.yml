@@ -43,12 +43,71 @@ jobs:
           echo "Running database migrations..."
           php artisan migrate --force
 
+      - name: Detect PDA-related changes
+        id: pda_changes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          BEFORE_SHA="${{ github.event.before }}"
+          CURRENT_SHA="${{ github.sha }}"
+
+          if ! git cat-file -e "${BEFORE_SHA}" >/dev/null 2>&1; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Previous commit SHA not found, running PDA sync anyway."
+            exit 0
+          fi
+
+          CHANGED_FILES="$(git diff --name-only "${BEFORE_SHA}" "${CURRENT_SHA}" | grep -Ei 'pda|status_keaktifan' || true)"
+
+          if [ -n "${CHANGED_FILES}" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "PDA-related files changed:"
+            echo "${CHANGED_FILES}"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sync lecturer data from PDA
+        if: steps.pda_changes.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
           echo "Syncing lecturer data from PDA..."
           php artisan pda:sync-dosen --no-interaction \
             || echo "PDA sync skipped: portal PDA menolak akses dari runner ini. Data dosen existing tidak diubah."
 
+      - name: Sync publications from PDA
+        if: steps.pda_changes.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          echo "Syncing publications from PDA..."
+          php artisan pda:sync-publikasi --pages=50 --no-interaction \
+            || echo "PDA sync skipped: portal PDA menolak akses dari runner ini. Data publikasi existing tidak diubah."
+
+      - name: Generating Swagger API documentation...
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
           echo "Generating Swagger API documentation..."
           php artisan l5-swagger:generate --no-interaction
+
+      - name: Rebuilding Laravel caches...
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
 
           echo "Rebuilding Laravel caches..."
           php artisan config:clear
