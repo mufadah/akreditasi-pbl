@@ -50,7 +50,7 @@
         },
         {
             "name": "Dosen",
-            "description": "Endpoint API Manajemen SDM Dosen (CRUD, Import Excel & Restore)"
+            "description": "Endpoint API Data Dosen (Read, Create & Import Excel)"
         },
         {
             "name": "Tenaga Kependidikan",
@@ -2117,6 +2117,16 @@
                                                                 ],
                                                                 "example": "DTPS"
                                                             },
+                                                            "status_keaktifan": {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                    "Aktif",
+                                                                    "Cuti",
+                                                                    "Non-Aktif"
+                                                                ],
+                                                                "default": "Aktif",
+                                                                "example": "Aktif"
+                                                            },
                                                             "pendidikan_terakhir": {
                                                                 "type": "string",
                                                                 "nullable": true,
@@ -2266,6 +2276,16 @@
                                                         "NONAKTIF"
                                                     ],
                                                     "example": "DTPS"
+                                                },
+                                                "status_keaktifan": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "Aktif",
+                                                        "Cuti",
+                                                        "Non-Aktif"
+                                                    ],
+                                                    "default": "Aktif",
+                                                    "example": "Aktif"
                                                 },
                                                 "pendidikan_terakhir": {
                                                     "type": "string",
@@ -2471,120 +2491,15 @@
                                                     ],
                                                     "example": "DTPS"
                                                 },
-                                                "pendidikan_terakhir": {
-                                                    "type": "string",
-                                                    "nullable": true,
-                                                    "example": "S3"
-                                                },
-                                                "jabatan_akademik": {
-                                                    "type": "object",
-                                                    "nullable": true,
-                                                    "properties": {
-                                                        "id_jabatan": {
-                                                            "type": "integer",
-                                                            "example": 3
-                                                        },
-                                                        "nama_jabatan": {
-                                                            "type": "string",
-                                                            "example": "Lektor Kepala"
-                                                        }
-                                                    }
-                                                },
-                                                "sertifikasi_dosen": {
-                                                    "type": "string",
-                                                    "nullable": true,
-                                                    "example": "Tersertifikasi"
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Permintaan tidak valid / Bad Request."
-                    },
-                    "401": {
-                        "description": "Unauthenticated: Token JWT tidak valid atau sesi berakhir."
-                    },
-                    "404": {
-                        "description": "Data tidak ditemukan."
-                    }
-                },
-                "security": [
-                    {
-                        "bearerAuth": []
-                    }
-                ],
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "description": "ID entitas data",
-                        "schema": {
-                            "type": "integer",
-                            "example": 1
-                        }
-                    }
-                ]
-            },
-            "put": {
-                "tags": [
-                    "Dosen"
-                ],
-                "summary": "Update Data Dosen",
-                "description": "Endpoint API untuk Update Data Dosen.",
-                "operationId": "0591d7824d74df746f3a09da7fd154ad",
-                "responses": {
-                    "200": {
-                        "description": "Data dosen berhasil diperbarui.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "type": "object",
-                                    "properties": {
-                                        "success": {
-                                            "type": "boolean",
-                                            "example": true
-                                        },
-                                        "message": {
-                                            "type": "string"
-                                        },
-                                        "data": {
-                                            "type": "object",
-                                            "properties": {
-                                                "id_dosen": {
-                                                    "type": "integer",
-                                                    "example": 1
-                                                },
-                                                "nidn": {
-                                                    "type": "string",
-                                                    "example": "0015088501"
-                                                },
-                                                "nama_dosen": {
-                                                    "type": "string",
-                                                    "example": "Dr. Ahmad Dahlan"
-                                                },
-                                                "jurusan": {
-                                                    "type": "string",
-                                                    "nullable": true,
-                                                    "example": "Teknik Elektro"
-                                                },
-                                                "prodi": {
-                                                    "type": "string",
-                                                    "nullable": true,
-                                                    "example": "D4 - Teknologi Rekayasa Komputer"
-                                                },
-                                                "status_dosen": {
+                                                "status_keaktifan": {
                                                     "type": "string",
                                                     "enum": [
-                                                        "DTPS",
-                                                        "DTT",
-                                                        "NONAKTIF"
+                                                        "Aktif",
+                                                        "Cuti",
+                                                        "Non-Aktif"
                                                     ],
-                                                    "example": "DTPS"
+                                                    "default": "Aktif",
+                                                    "example": "Aktif"
                                                 },
                                                 "pendidikan_terakhir": {
                                                     "type": "string",
@@ -2609,159 +2524,56 @@
                                                     "type": "string",
                                                     "nullable": true,
                                                     "example": "Tersertifikasi"
+                                                },
+                                                "pendidikan": {
+                                                    "type": "object",
+                                                    "nullable": true
+                                                },
+                                                "bidang_keahlian": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object"
+                                                    }
+                                                },
+                                                "penelitian": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object"
+                                                    }
+                                                },
+                                                "pkm": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object"
+                                                    }
+                                                },
+                                                "luaran": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object"
+                                                    }
+                                                },
+                                                "buku": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object"
+                                                    }
+                                                },
+                                                "hki": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object"
+                                                    }
+                                                },
+                                                "sertifikasi": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object"
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                }
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Permintaan tidak valid / Bad Request."
-                    },
-                    "401": {
-                        "description": "Unauthenticated: Token JWT tidak valid atau sesi berakhir."
-                    },
-                    "404": {
-                        "description": "Data tidak ditemukan."
-                    },
-                    "422": {
-                        "description": "Validasi gagal: format data input tidak sesuai ketentuan.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ValidationErrorResponse"
-                                }
-                            }
-                        }
-                    }
-                },
-                "security": [
-                    {
-                        "bearerAuth": []
-                    }
-                ],
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "description": "ID entitas data",
-                        "schema": {
-                            "type": "integer",
-                            "example": 1
-                        }
-                    }
-                ],
-                "requestBody": {
-                    "required": true,
-                    "description": "Data payload JSON",
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "type": "object",
-                                "properties": {
-                                    "id_jabatan": {
-                                        "type": "integer",
-                                        "example": 2
-                                    },
-                                    "id_pendidikan": {
-                                        "type": "integer",
-                                        "example": 3
-                                    },
-                                    "nidn": {
-                                        "type": "string",
-                                        "example": "0015088501"
-                                    },
-                                    "nama_dosen": {
-                                        "type": "string",
-                                        "example": "Prof. Dr. Ir. Ahmad Dahlan, M.T., IPU"
-                                    },
-                                    "email": {
-                                        "type": "string",
-                                        "example": "ahmad.dahlan@polines.ac.id"
-                                    },
-                                    "status_dosen": {
-                                        "type": "string",
-                                        "example": "DTPS"
-                                    },
-                                    "sertifikasi": {
-                                        "type": "string",
-                                        "example": "Sertifikasi Asesor Kompetensi BNSP & Pendidik"
-                                    },
-                                    "pendidikan_terakhir": {
-                                        "type": "string",
-                                        "example": "S3 Ilmu Komputer",
-                                        "nullable": true
-                                    },
-                                    "jabatan_akademik": {
-                                        "type": "string",
-                                        "example": "Lektor Kepala",
-                                        "nullable": true
-                                    },
-                                    "sertifikasi_dosen": {
-                                        "type": "string",
-                                        "example": "Tersertifikasi",
-                                        "nullable": true
-                                    },
-                                    "bidang_keahlian_ids": {
-                                        "type": "array",
-                                        "items": {
-                                            "type": "integer",
-                                            "example": 1
-                                        }
-                                    },
-                                    "jurusan": {
-                                        "type": "string",
-                                        "nullable": true,
-                                        "maxLength": 255,
-                                        "example": "Teknik Elektro"
-                                    },
-                                    "prodi": {
-                                        "type": "string",
-                                        "nullable": true,
-                                        "maxLength": 255,
-                                        "example": "D4 - Teknologi Rekayasa Komputer"
-                                    }
-                                }
-                            },
-                            "example": {
-                                "id_jabatan": 2,
-                                "id_pendidikan": 3,
-                                "nidn": "0015088501",
-                                "nama_dosen": "Prof. Dr. Ir. Ahmad Dahlan, M.T., IPU",
-                                "email": "ahmad.dahlan@polines.ac.id",
-                                "status_dosen": "DTPS",
-                                "sertifikasi": "Sertifikasi Asesor Kompetensi BNSP & Pendidik",
-                                "pendidikan_terakhir": "S3 Ilmu Komputer",
-                                "jabatan_akademik": "Lektor Kepala",
-                                "sertifikasi_dosen": "Tersertifikasi",
-                                "bidang_keahlian_ids": [
-                                    1,
-                                    2,
-                                    3,
-                                    4
-                                ]
-                            }
-                        }
-                    }
-                }
-            },
-            "delete": {
-                "tags": [
-                    "Dosen"
-                ],
-                "summary": "Hapus Dosen",
-                "description": "Endpoint API untuk Hapus Dosen.",
-                "operationId": "f61e807ac185962a25bea5be55b85d1b",
-                "responses": {
-                    "200": {
-                        "description": "Operasi berhasil diproses.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/StandardResponse"
                                 }
                             }
                         }
@@ -2856,64 +2668,6 @@
                         }
                     }
                 }
-            }
-        },
-        "/api/dosen/{id}/restore": {
-            "post": {
-                "tags": [
-                    "Dosen"
-                ],
-                "summary": "Restore Dosen",
-                "description": "Endpoint API untuk Restore Dosen.",
-                "operationId": "952c0384c90677e610cfed81983820ef",
-                "responses": {
-                    "201": {
-                        "description": "Data berhasil dibuat / diproses.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/StandardResponse"
-                                }
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Permintaan tidak valid / Bad Request."
-                    },
-                    "401": {
-                        "description": "Unauthenticated: Token JWT tidak valid atau sesi berakhir."
-                    },
-                    "404": {
-                        "description": "Data tidak ditemukan."
-                    },
-                    "422": {
-                        "description": "Validasi gagal: format data input tidak sesuai ketentuan.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/ValidationErrorResponse"
-                                }
-                            }
-                        }
-                    }
-                },
-                "security": [
-                    {
-                        "bearerAuth": []
-                    }
-                ],
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "required": true,
-                        "description": "ID entitas data",
-                        "schema": {
-                            "type": "integer",
-                            "example": 1
-                        }
-                    }
-                ]
             }
         },
         "/api/dosen/export": {
@@ -8212,6 +7966,226 @@
                         }
                     }
                 }
+            }
+        },
+        "/api/dosen/{id}/status": {
+            "patch": {
+                "tags": [
+                    "Dosen"
+                ],
+                "summary": "Ubah status keaktifan dosen",
+                "description": "Perbarui status keaktifan tanpa mengubah status DTPS/DTT.",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "status_keaktifan"
+                                ],
+                                "properties": {
+                                    "status_keaktifan": {
+                                        "type": "string",
+                                        "enum": [
+                                            "Aktif",
+                                            "Cuti",
+                                            "Non-Aktif"
+                                        ],
+                                        "example": "Cuti"
+                                    },
+                                    "status": {
+                                        "type": "string",
+                                        "enum": [
+                                            "Aktif",
+                                            "Cuti",
+                                            "Non-Aktif"
+                                        ],
+                                        "description": "Alias kompatibilitas untuk status_keaktifan."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Status keaktifan dosen berhasil diperbarui.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "success": {
+                                            "type": "boolean",
+                                            "example": true
+                                        },
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "id_dosen": {
+                                                    "type": "integer",
+                                                    "example": 1
+                                                },
+                                                "status_dosen": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "DTPS",
+                                                        "DTT",
+                                                        "NONAKTIF"
+                                                    ],
+                                                    "example": "DTPS"
+                                                },
+                                                "status_keaktifan": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "Aktif",
+                                                        "Cuti",
+                                                        "Non-Aktif"
+                                                    ],
+                                                    "example": "Cuti"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Data dosen tidak ditemukan."
+                    },
+                    "422": {
+                        "description": "Status keaktifan tidak valid."
+                    }
+                },
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            },
+            "put": {
+                "tags": [
+                    "Dosen"
+                ],
+                "summary": "Ubah status keaktifan dosen",
+                "description": "Perbarui status keaktifan tanpa mengubah status DTPS/DTT.",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "status_keaktifan"
+                                ],
+                                "properties": {
+                                    "status_keaktifan": {
+                                        "type": "string",
+                                        "enum": [
+                                            "Aktif",
+                                            "Cuti",
+                                            "Non-Aktif"
+                                        ],
+                                        "example": "Cuti"
+                                    },
+                                    "status": {
+                                        "type": "string",
+                                        "enum": [
+                                            "Aktif",
+                                            "Cuti",
+                                            "Non-Aktif"
+                                        ],
+                                        "description": "Alias kompatibilitas untuk status_keaktifan."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Status keaktifan dosen berhasil diperbarui.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "success": {
+                                            "type": "boolean",
+                                            "example": true
+                                        },
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "id_dosen": {
+                                                    "type": "integer",
+                                                    "example": 1
+                                                },
+                                                "status_dosen": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "DTPS",
+                                                        "DTT",
+                                                        "NONAKTIF"
+                                                    ],
+                                                    "example": "DTPS"
+                                                },
+                                                "status_keaktifan": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "Aktif",
+                                                        "Cuti",
+                                                        "Non-Aktif"
+                                                    ],
+                                                    "example": "Cuti"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Data dosen tidak ditemukan."
+                    },
+                    "422": {
+                        "description": "Status keaktifan tidak valid."
+                    }
+                },
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ]
             }
         },
         "/api/tridharma-summary": {

@@ -8,12 +8,10 @@ use App\Imports\DosenImport;
 use App\Models\BidangKeahlian;
 use App\Models\Dosen;
 use App\Models\JabatanAkademik;
-use App\Models\Kegiatan;
 use App\Models\Pendidikan;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Maatwebsite\Excel\Facades\Excel;
 use Maatwebsite\Excel\Validators\ValidationException;
@@ -39,6 +37,8 @@ class DosenController extends Controller
         parameters: [
             new OA\Parameter(name: 'search', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'status_dosen', in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['DTPS', 'DTT', 'NONAKTIF'])),
+            new OA\Parameter(name: 'status_keaktifan', in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'])),
             new OA\Parameter(name: 'per_page', in: 'query', required: false, schema: new OA\Schema(type: 'integer')),
         ],
         responses: [
@@ -65,6 +65,7 @@ class DosenController extends Controller
                                             new OA\Property(property: 'jurusan', type: 'string', nullable: true, example: 'Teknik Elektro'),
                                             new OA\Property(property: 'prodi', type: 'string', nullable: true, example: 'D4 - Teknologi Rekayasa Komputer'),
                                             new OA\Property(property: 'status_dosen', type: 'string', enum: ['DTPS', 'DTT', 'NONAKTIF'], example: 'DTPS'),
+                                            new OA\Property(property: 'status_keaktifan', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], example: 'Aktif'),
                                             new OA\Property(property: 'pendidikan_terakhir', type: 'string', nullable: true, example: 'S3'),
                                             new OA\Property(
                                                 property: 'jabatan_akademik',
@@ -103,8 +104,13 @@ class DosenController extends Controller
         }
 
         // Filter status dosen (DTPS, DTT, NONAKTIF)
-        if ($status = $request->query('status')) {
-            $query->where('status_dosen', $status);
+        $statusDosen = $request->query('status_dosen', $request->query('status'));
+        if ($statusDosen !== null && $statusDosen !== '') {
+            $query->where('status_dosen', $statusDosen);
+        }
+
+        if ($statusKeaktifan = $request->query('status_keaktifan')) {
+            $query->where('status_keaktifan', $statusKeaktifan);
         }
 
         // Sertakan data yang di-soft-delete jika parameter with_trashed ada
@@ -192,6 +198,7 @@ class DosenController extends Controller
                                 new OA\Property(property: 'nama_dosen', type: 'string', example: 'Dr. Ahmad Dahlan'),
                                 new OA\Property(property: 'email', type: 'string', format: 'email', example: 'ahmad.dahlan@polines.ac.id'),
                                 new OA\Property(property: 'status_dosen', type: 'string', enum: ['DTPS', 'DTT', 'NONAKTIF'], example: 'DTPS'),
+                                new OA\Property(property: 'status_keaktifan', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], example: 'Aktif'),
                                 new OA\Property(
                                     property: 'jabatan_akademik',
                                     type: 'object',
@@ -349,6 +356,8 @@ class DosenController extends Controller
                                 new OA\Property(property: 'jurusan', type: 'string', nullable: true, example: 'Teknik Elektro'),
                                 new OA\Property(property: 'prodi', type: 'string', nullable: true, example: 'D4 - Teknologi Rekayasa Komputer'),
                                 new OA\Property(property: 'status_dosen', type: 'string', enum: ['DTPS', 'DTT', 'NONAKTIF'], example: 'DTPS'),
+                                new OA\Property(property: 'status_keaktifan', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], example: 'Aktif'),
+                                new OA\Property(property: 'pendidikan', type: 'object', nullable: true),
                                 new OA\Property(property: 'pendidikan_terakhir', type: 'string', nullable: true, example: 'S3'),
                                 new OA\Property(
                                     property: 'jabatan_akademik',
@@ -359,6 +368,13 @@ class DosenController extends Controller
                                         new OA\Property(property: 'nama_jabatan', type: 'string', example: 'Lektor Kepala'),
                                     ],
                                 ),
+                                new OA\Property(property: 'bidang_keahlian', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'penelitian', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'pkm', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'luaran', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'buku', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'hki', type: 'array', items: new OA\Items(type: 'object')),
+                                new OA\Property(property: 'sertifikasi', type: 'array', items: new OA\Items(type: 'object')),
                                 new OA\Property(property: 'sertifikasi_dosen', type: 'string', nullable: true, example: 'Tersertifikasi'),
                             ],
                         ),
@@ -374,26 +390,32 @@ class DosenController extends Controller
             'pendidikan',
             'bidangKeahlian',
             'penelitian.jenisKegiatan',
+            'penelitian.luaran.jenisLuaran',
             'pkm.jenisKegiatan',
+            'pkm.luaran.jenisLuaran',
             'luaran.jenisLuaran',
             'buku',
-            'hki',
+            'hki.jenisHki',
             'sertifikasi',
         ])->find($id);
 
-        // Cek data ada atau tidak
         if (! $dosen) {
-            return response()->json(['success' => false, 'message' => 'Data dosen tidak ditemukan.'], 404);
+            return response()->json([
+                'success' => false,
+                'message' => 'Data dosen tidak ditemukan.',
+            ], 404);
         }
 
-        return response()->json(['success' => true, 'data' => $this->addAcademicSummaryAttributes($dosen)]);
+        return response()->json([
+            'success' => true,
+            'data' => $this->addAcademicSummaryAttributes($dosen),
+        ]);
     }
 
-    // Ubah Data Dosen (Aksi 4: Ubah Data Dosen -> Update Data di Database -> Tampilkan Pesan Berhasil)
-    #[OA\Put(
-        path: '/api/dosen/{id}',
+    #[OA\Patch(
+        path: '/api/dosen/{id}/status',
         tags: ['Dosen'],
-        summary: 'Update Data Dosen',
+        summary: 'Ubah status keaktifan dosen',
         security: [['bearerAuth' => []]],
         parameters: [
             new OA\Parameter(name: 'id', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
@@ -402,238 +424,67 @@ class DosenController extends Controller
             required: true,
             content: new OA\JsonContent(
                 type: 'object',
-                example: [
-                    'pendidikan_terakhir' => 'S3 Ilmu Komputer',
-                    'jabatan_akademik' => 'Lektor Kepala',
-                    'sertifikasi_dosen' => 'Tersertifikasi',
-                    'jurusan' => 'Teknik Elektro',
-                    'prodi' => 'D4 - Teknologi Rekayasa Komputer',
-                ],
+                required: ['status_keaktifan'],
                 properties: [
-                    new OA\Property(property: 'pendidikan_terakhir', type: 'string', nullable: true, example: 'S3 Ilmu Komputer'),
-                    new OA\Property(property: 'jabatan_akademik', type: 'string', nullable: true, example: 'Lektor Kepala'),
-                    new OA\Property(property: 'sertifikasi_dosen', type: 'string', nullable: true, example: 'Tersertifikasi'),
-                    new OA\Property(property: 'jurusan', type: 'string', nullable: true, maxLength: 255, example: 'Teknik Elektro'),
-                    new OA\Property(property: 'prodi', type: 'string', nullable: true, maxLength: 255, example: 'D4 - Teknologi Rekayasa Komputer'),
+                    new OA\Property(property: 'status_keaktifan', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], example: 'Cuti'),
+                    new OA\Property(property: 'status', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], nullable: true, description: 'Alias kompatibilitas untuk status_keaktifan.'),
                 ],
             ),
         ),
         responses: [
             new OA\Response(
                 response: 200,
-                description: 'Data dosen berhasil diperbarui.',
+                description: 'Status keaktifan dosen berhasil diperbarui.',
                 content: new OA\JsonContent(
                     type: 'object',
                     properties: [
                         new OA\Property(property: 'success', type: 'boolean', example: true),
-                        new OA\Property(property: 'message', type: 'string', example: 'Data dosen berhasil diperbarui.'),
+                        new OA\Property(property: 'message', type: 'string'),
                         new OA\Property(
                             property: 'data',
                             type: 'object',
                             properties: [
                                 new OA\Property(property: 'id_dosen', type: 'integer', example: 1),
-                                new OA\Property(property: 'nidn', type: 'string', example: '0015088501'),
-                                new OA\Property(property: 'nuptk', type: 'string', nullable: true, example: '198501012010011001'),
-                                new OA\Property(property: 'nama_dosen', type: 'string', example: 'Dr. Ahmad Dahlan'),
-                                new OA\Property(property: 'email', type: 'string', format: 'email', example: 'ahmad.dahlan@polines.ac.id'),
                                 new OA\Property(property: 'status_dosen', type: 'string', enum: ['DTPS', 'DTT', 'NONAKTIF'], example: 'DTPS'),
-                                new OA\Property(
-                                    property: 'jabatan_akademik',
-                                    type: 'object',
-                                    nullable: true,
-                                    properties: [
-                                        new OA\Property(property: 'id_jabatan', type: 'integer', example: 3),
-                                        new OA\Property(property: 'nama_jabatan', type: 'string', example: 'Lektor Kepala'),
-                                    ],
-                                ),
-                                new OA\Property(property: 'pendidikan_terakhir', type: 'string', nullable: true, example: 'S3'),
-                                new OA\Property(property: 'sertifikasi_dosen', type: 'string', nullable: true, example: 'Tersertifikasi'),
-                                new OA\Property(property: 'jurusan', type: 'string', nullable: true, example: 'Teknik Elektro'),
-                                new OA\Property(property: 'prodi', type: 'string', nullable: true, example: 'D4 - Teknologi Rekayasa Komputer'),
+                                new OA\Property(property: 'status_keaktifan', type: 'string', enum: ['Aktif', 'Cuti', 'Non-Aktif'], example: 'Cuti'),
                             ],
                         ),
                     ],
                 ),
             ),
+            new OA\Response(response: 404, description: 'Data dosen tidak ditemukan.'),
+            new OA\Response(response: 422, description: 'Status keaktifan tidak valid.'),
         ],
     )]
-    public function update(Request $request, int $id): JsonResponse
+    public function updateStatus(Request $request, int $id): JsonResponse
     {
         $dosen = Dosen::find($id);
-
-        // Cek data ada atau tidak
         if (! $dosen) {
-            return response()->json(['success' => false, 'message' => 'Data dosen tidak ditemukan.'], 404);
-        }
-
-        $input = $this->mapAcademicAliases($request->all());
-
-        // Mapping nama -> nama_dosen
-        if ($request->filled('nama') && ! $request->filled('nama_dosen')) {
-            $input['nama_dosen'] = $request->input('nama');
-        }
-
-        // Resolusi jabatan
-        if (! empty($input['jabatan']) && empty($input['id_jabatan'])) {
-            $jabatanVal = $input['jabatan'];
-            if (is_numeric($jabatanVal)) {
-                $input['id_jabatan'] = (int) $jabatanVal;
-            } else {
-                $jabatan = JabatanAkademik::where('nama_jabatan', $jabatanVal)->first();
-                if ($jabatan) {
-                    $input['id_jabatan'] = $jabatan->id_jabatan;
-                }
-            }
-        }
-
-        // Resolusi pendidikan
-        if (! empty($input['pendidikan']) && empty($input['id_pendidikan'])) {
-            $pendidikanVal = $input['pendidikan'];
-            if (is_numeric($pendidikanVal)) {
-                $input['id_pendidikan'] = (int) $pendidikanVal;
-            } else {
-                $pendidikan = Pendidikan::where('jenjang', $pendidikanVal)->first();
-                if ($pendidikan) {
-                    $input['id_pendidikan'] = $pendidikan->id_pendidikan;
-                }
-            }
-        }
-
-        // Cek keterkaitan jika status hendak diubah ke NONAKTIF
-        if ($request->filled('status_dosen')) {
-            $statusUpper = strtoupper((string) $request->input('status_dosen'));
-            $input['status_dosen'] = in_array($statusUpper, ['DTT', 'TIDAK TETAP', 'NONAKTIF'])
-                ? ($statusUpper === 'TIDAK TETAP' ? 'DTT' : $statusUpper)
-                : 'DTPS';
-
-            if ($input['status_dosen'] === 'NONAKTIF') {
-                if ($this->isDosenUsedInTridharma($id)) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Dosen Masih Aktif: Data dosen tidak dapat dinonaktifkan karena sedang digunakan dalam kegiatan Penelitian atau PkM.',
-                    ], 422);
-                }
-            }
-        }
-
-        // Resolusi bidang keahlian
-        if ($request->has('bidang_keahlian') && ! $request->has('bidang_keahlian_ids')) {
-            $bidangVal = $request->input('bidang_keahlian');
-            $bidangIds = [];
-            foreach ((array) $bidangVal as $b) {
-                if (is_numeric($b)) {
-                    $bidangIds[] = (int) $b;
-                } else {
-                    $item = BidangKeahlian::where('nama_bidang', $b)->first();
-                    if ($item) {
-                        $bidangIds[] = $item->id_bidang_keahlian;
-                    }
-                }
-            }
-            $input['bidang_keahlian_ids'] = $bidangIds;
-        }
-
-        // Validasi input data dosen untuk update
-        $validator = Validator::make($input, [
-            'id_jabatan' => 'sometimes|required|exists:jabatan_akademik,id_jabatan',
-            'id_pendidikan' => 'sometimes|required|exists:pendidikan,id_pendidikan',
-            'nidn' => 'sometimes|required|string|max:30|unique:dosen,nidn,'.$id.',id_dosen',
-            'nuptk' => 'nullable|string|max:50',
-            'nama_dosen' => 'sometimes|required|string|max:255',
-            'email' => 'sometimes|required|email|max:255|unique:dosen,email,'.$id.',id_dosen',
-            'status_dosen' => 'nullable|string|in:DTPS,DTT,NONAKTIF',
-            'sertifikasi' => 'nullable|string|max:255',
-            'jurusan' => 'nullable|string|max:255',
-            'prodi' => 'nullable|string|max:255',
-            'bidang_keahlian_ids' => 'nullable|array',
-            'bidang_keahlian_ids.*' => 'exists:bidang_keahlian,id_bidang_keahlian',
-        ]);
-
-        if ($validator->fails()) {
             return response()->json([
                 'success' => false,
-                'message' => 'Validasi gagal.',
-                'errors' => $validator->errors(),
-            ], 422);
+                'message' => 'Data dosen tidak ditemukan.',
+            ], 404);
         }
 
-        $validated = $validator->validated();
-
-        $dosen = DB::transaction(function () use ($dosen, $validated, $input): Dosen {
-            $dosenAttributes = $validated;
-            unset($dosenAttributes['bidang_keahlian_ids']);
-
-            $dosen->update($dosenAttributes);
-
-            if (isset($validated['bidang_keahlian_ids']) || array_key_exists('bidang_keahlian_ids', $input)) {
-                $this->syncExpertise($dosen, $validated['bidang_keahlian_ids'] ?? []);
-            }
-
-            if ($dosen->wasChanged(['id_jabatan', 'id_pendidikan', 'sertifikasi'])) {
-                $dosen->recordHistory('MANUAL');
-            }
-
-            return $dosen;
-        });
-
-        // Tampilkan Pesan Berhasil
-        return response()->json([
-            'success' => true,
-            'message' => 'Data dosen berhasil diperbarui.',
-            'data' => $this->addAcademicSummaryAttributes($dosen->fresh(['jabatanAkademik', 'pendidikan', 'bidangKeahlian'])),
-        ]);
-    }
-
-    // Aksi 5: Nonaktifkan dosen (Cek Keterkaitan ke Penelitian dan PkM -> Data Sedang Digunakan?)
-    public function destroy(int $id): JsonResponse
-    {
-        $dosen = Dosen::find($id);
-
-        // Cek data ada atau tidak
-        if (! $dosen) {
-            return response()->json(['success' => false, 'message' => 'Data dosen tidak ditemukan.'], 404);
+        $input = $request->all();
+        if (! array_key_exists('status_keaktifan', $input) && array_key_exists('status', $input)) {
+            $input['status_keaktifan'] = $input['status'];
         }
 
-        // Cek Keterkaitan ke Penelitian dan PkM
-        // Data Sedang Digunakan?
-        if ($this->isDosenUsedInTridharma($id)) {
-            // Ya -> Tampilkan Pesan Error: Dosen Masih Aktif
-            return response()->json([
-                'success' => false,
-                'message' => 'Dosen Masih Aktif: Data dosen tidak dapat dinonaktifkan karena sedang digunakan dalam kegiatan Penelitian atau PkM.',
-            ], 422);
-        }
+        $validated = Validator::make($input, [
+            'status_keaktifan' => 'required|string|in:Aktif,Cuti,Non-Aktif',
+        ])->validate();
 
-        // Tidak -> Nonaktifkan dosen (status_dosen = NONAKTIF, soft delete)
-        $dosen->update(['status_dosen' => 'NONAKTIF']);
-        $dosen->delete();
-
-        // Tampilkan Pesan Berhasil
-        return response()->json([
-            'success' => true,
-            'message' => 'Data dosen berhasil dinonaktifkan.',
-        ]);
-    }
-
-    // Pulihkan data dosen yang terhapus (restore)
-    public function restore(int $id): JsonResponse
-    {
-        // Cari data dosen yang di-soft-delete
-        $dosen = Dosen::onlyTrashed()->find($id);
-
-        // Cek data ada atau tidak
-        if (! $dosen) {
-            return response()->json(['success' => false, 'message' => 'Dosen terhapus tidak ditemukan.'], 404);
-        }
-
-        // Restore dan ubah status kembali ke DTPS
-        $dosen->restore();
-        $dosen->update(['status_dosen' => 'DTPS']);
+        $dosen->update($validated);
 
         return response()->json([
             'success' => true,
-            'message' => 'Data dosen berhasil diaktifkan kembali.',
-            'data' => $dosen,
+            'message' => 'Status keaktifan dosen berhasil diperbarui.',
+            'data' => [
+                'id_dosen' => $dosen->id_dosen,
+                'status_dosen' => $dosen->status_dosen,
+                'status_keaktifan' => $dosen->status_keaktifan,
+            ],
         ]);
     }
 
@@ -726,53 +577,5 @@ class DosenController extends Controller
         return $dosen
             ->setAttribute('pendidikan_terakhir', $dosen->pendidikan?->jenjang)
             ->setAttribute('sertifikasi_dosen', $dosen->sertifikasi);
-    }
-
-    /**
-     * Cek keterkaitan dosen ke kegiatan Penelitian dan PkM
-     */
-    private function isDosenUsedInTridharma(int $id): bool
-    {
-        // 1. Cek pada kegiatan terpadu (kegiatan & anggota_kegiatan)
-        $penelitianKegiatanExists = Kegiatan::whereHas('jenisKegiatan', function ($q) {
-            $q->where('nama_jenis_kegiatan', 'like', '%Penelitian%');
-        })->whereHas('anggotaKegiatan', function ($q) use ($id) {
-            $q->where('id_dosen', $id);
-        })->exists();
-
-        if ($penelitianKegiatanExists) {
-            return true;
-        }
-
-        $pkmKegiatanExists = Kegiatan::whereHas('jenisKegiatan', function ($q) {
-            $q->where('nama_jenis_kegiatan', 'like', '%PkM%');
-        })->whereHas('anggotaKegiatan', function ($q) use ($id) {
-            $q->where('id_dosen', $id);
-        })->exists();
-
-        if ($pkmKegiatanExists) {
-            return true;
-        }
-
-        // 2. Cek juga pada tabel mandiri jika ada
-        if (Schema::hasTable('penelitian')) {
-            $penelitianTableExists = DB::table('penelitian')->where('id_dosen', $id)->exists()
-                || (Schema::hasTable('anggota_penelitian') && DB::table('anggota_penelitian')->where('id_dosen', $id)->exists());
-
-            if ($penelitianTableExists) {
-                return true;
-            }
-        }
-
-        if (Schema::hasTable('pkm')) {
-            $pkmTableExists = DB::table('pkm')->where('id_dosen', $id)->exists()
-                || (Schema::hasTable('anggota_pkm') && DB::table('anggota_pkm')->where('id_dosen', $id)->exists());
-
-            if ($pkmTableExists) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }
