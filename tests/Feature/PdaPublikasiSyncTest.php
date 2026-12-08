@@ -3,6 +3,7 @@
 use App\Models\Dosen;
 use App\Models\JenisLuaran;
 use App\Models\Luaran;
+use App\Services\PdaPublikasiSyncService;
 use Database\Seeders\DatabaseSeeder;
 use Firebase\JWT\JWT;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -348,11 +349,42 @@ test('pda publication sync imports publications from a json file without network
         @unlink($file);
     }
 
-    
-
     expect(Luaran::query()->where('nama_jurnal', 'Publikasi Dari File 2025')->value('id_dosen'))->toBe($dosen->id_dosen)
         ->and(Luaran::query()->where('nama_prosiding', 'Publikasi Dari File Halaman Dua')->exists())->toBeTrue()
         ->and(Luaran::query()->where('nama_jurnal', 'Publikasi Dari File 2020')->exists())->toBeFalse();
+});
+
+test('pda publication sync extracts doi from tautan when doi field is empty', function () {
+    Http::fake();
+
+    $dosen = Dosen::create([
+        'id_jabatan' => 1,
+        'id_pendidikan' => 1,
+        'nama_dosen' => 'Dosen DOI Dari Tautan',
+        'nidn' => '0011001100',
+        'nuptk' => '198901012020012001',
+        'email' => 'doi-tautan@polines.ac.id',
+        'status_dosen' => 'DTPS',
+    ]);
+
+    $file = tempnam(sys_get_temp_dir(), 'pda-doi-tautan-');
+    file_put_contents($file, json_encode([[
+        'judul' => 'Publikasi DOI Dari Tautan',
+        'jenis_publikasi' => 'Jurnal nasional terakreditasi',
+        'tahun' => 2025,
+        'tanggal' => '2025-04-01',
+        'tautan' => 'https://doi.org/10.1234/from-tautan',
+        'dosen' => ['nip' => '198901012020012001', 'nama' => 'Dosen DOI Dari Tautan'],
+    ]]));
+
+    try {
+        app(PdaPublikasiSyncService::class)->syncFromFile($file);
+    } finally {
+        unlink($file);
+    }
+
+    expect($dosen->exists)->toBeTrue()
+        ->and(Luaran::query()->where('nama_jurnal', 'Publikasi DOI Dari Tautan')->value('doi'))->toBe('10.1234/from-tautan');
 });
 
 test('pda publication sync fills doi for newly imported publications in one command', function () {

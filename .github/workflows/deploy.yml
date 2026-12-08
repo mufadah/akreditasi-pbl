@@ -127,6 +127,17 @@ jobs:
           echo "Mengimpor publikasi dari .github/data/publikasi.json..."
           php artisan pda:sync-publikasi --file=.github/data/publikasi.json --no-interaction --no-doi
 
+      - name: Fill missing DOI
+        if: steps.pda_changes.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          echo "Filling missing DOI via Crossref/OpenAlex..."
+          php artisan luaran:enrich-doi --no-interaction --ringkas
+
       - name: Sync publications from PDA
         if: steps.pda_changes.outputs.changed == 'true' && steps.pda_changes.outputs.reset != 'true'
         shell: bash

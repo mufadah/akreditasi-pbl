@@ -272,6 +272,9 @@ class PdaPublikasiSyncService
             ];
         }
         $url = $this->stringValue($this->firstValue($item, $urlFields));
+        if ($doi === '' && $url !== '') {
+            $doi = $this->extractDoi($url) ?? '';
+        }
         $data = [
             'id_dosen' => $dosen->id_dosen,
             'id_jenis_luaran' => $jenisLuaran->id_jenis_luaran,
@@ -337,6 +340,15 @@ class PdaPublikasiSyncService
                 || str_contains($body, 'cf_chl')
                 || str_contains($body, 'cf-mitigated')
                 || $response->header('cf-mitigated') !== '');
+    }
+
+    private function extractDoi(string $value): ?string
+    {
+        if (preg_match('~(10\.\d{4,9}/[^\s<>"\']+)~i', $value, $matches) !== 1) {
+            return null;
+        }
+
+        return rtrim($matches[1], '.,;');
     }
 
     /**
