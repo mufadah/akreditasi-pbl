@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\BidangKeahlianController;
 use App\Http\Controllers\Api\DosenController;
 use App\Http\Controllers\Api\EarlyWarningController;
 use App\Http\Controllers\Api\EvidenceController;
+use App\Http\Controllers\Api\ExportLaporanController;
 use App\Http\Controllers\Api\GapKompetensiDosenController;
 use App\Http\Controllers\Api\JabatanAkademikController;
 use App\Http\Controllers\Api\JenisKegiatanController;
@@ -20,7 +21,6 @@ use App\Http\Controllers\Api\KerjaSamaImportExportController;
 use App\Http\Controllers\Api\KonfigurasiMetrikController;
 use App\Http\Controllers\Api\LuaranController;
 use App\Http\Controllers\Api\MitraController;
-use App\Http\Controllers\Api\ExportLaporanController;
 use App\Http\Controllers\Api\NotifikasiController;
 use App\Http\Controllers\Api\PendidikanController;
 use App\Http\Controllers\Api\ProduktivitasPerDosenController;
@@ -59,6 +59,10 @@ Route::middleware(['auth.jwt'])->group(function () {
             'login_url' => config('services.k1.login_url', 'http://akademik.fayra.my.id/api/auth/login'),
         ]);
     });
+});
+
+Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR'])->group(function () {
+    Route::post('/dosen/sync-pda', [DosenController::class, 'syncPda']);
 });
 
 // 1. Master Dosen (Diproteksi Granular oleh Permission JWT SSO K1)

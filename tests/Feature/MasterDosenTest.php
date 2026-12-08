@@ -6,6 +6,7 @@ use App\Models\BidangKeahlian;
 use App\Models\Dosen;
 use App\Models\JenisKegiatan;
 use App\Models\Kegiatan;
+use App\Services\PdaDosenMasterSyncService;
 use Database\Seeders\DatabaseSeeder;
 use Firebase\JWT\JWT;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -33,6 +34,31 @@ beforeEach(function () {
         'role' => 'DOSEN',
         'exp' => time() + 3600,
     ], $secret, 'HS256');
+});
+
+test('administrator can trigger pda master dosen synchronization', function () {
+    $result = [
+        'semester' => '2026/2027 Ganjil',
+        'created' => 2,
+        'updated' => 3,
+        'skipped' => 0,
+    ];
+    $syncService = Mockery::mock(PdaDosenMasterSyncService::class);
+    $syncService->shouldReceive('sync')->once()->andReturn($result);
+    app()->instance(PdaDosenMasterSyncService::class, $syncService);
+
+    $this->withToken($this->adminToken)
+        ->postJson('/api/dosen/sync-pda')
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'message' => 'Sinkronisasi master dosen PDA berhasil.',
+            'data' => $result,
+        ]);
+
+    $this->withToken($this->dosenToken)
+        ->postJson('/api/dosen/sync-pda')
+        ->assertForbidden();
 });
 
 // ==============================================================================
