@@ -53,6 +53,29 @@ test('enrich doi fills the doi of a journal luaran from crossref', function () {
     expect($luaran->fresh()->doi)->toBe('10.1234/jurnal.2024');
 });
 
+test('enrich doi fills the doi from the stored tautan link', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Evaluasi Kinerja Jaringan Serat Optik Pada Sistem Monitoring',
+        'tahun_terbit' => 2024,
+        'tautan_jurnal' => 'https://doi.org/10.1234/jurnal.dari.tautan',
+    ]);
+
+    Http::fake([
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
+    ]);
+
+    $this->artisan('luaran:enrich-doi')
+        ->expectsOutputToContain('DOI ditemukan: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBe('10.1234/jurnal.dari.tautan');
+});
+
 test('enrich doi rejects candidates with a different title or year', function () {
     $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
     $luaran = Luaran::create([

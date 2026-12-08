@@ -77,7 +77,7 @@ class LuaranEnrichDoiCommand extends Command
                 continue;
             }
 
-            $doi = $lookupService->lookup($title, $luaran->tahun_terbit);
+            $doi = $this->doiFromStoredTautan($luaran, $isProsiding) ?? $lookupService->lookup($title, $luaran->tahun_terbit);
 
             if ($doi !== null && $verify && ! $lookupService->isRegistered($doi)) {
                 $unregistered++;
@@ -137,6 +137,27 @@ class LuaranEnrichDoiCommand extends Command
         $this->info("Dilewati: {$skipped}".($dryRun ? ' (dry-run, tidak disimpan)' : ''));
 
         return self::SUCCESS;
+    }
+
+    private function doiFromStoredTautan(Luaran $luaran, bool $isProsiding): ?string
+    {
+        $tautanFields = $isProsiding
+            ? ['tautan_seminar', 'tautan_prosiding']
+            : ['tautan_jurnal', 'tautan_buku'];
+
+        foreach ($tautanFields as $field) {
+            $value = trim((string) ($luaran->{$field} ?? ''));
+
+            if ($value === '') {
+                continue;
+            }
+
+            if (preg_match('~(10\.\d{4,9}/[^\s<>"\']+)~i', $value, $matches) === 1) {
+                return rtrim($matches[1], '.,;');
+            }
+        }
+
+        return null;
     }
 
     private function verifyExisting(DoiLookupService $lookupService, bool $dryRun, int $sleep, bool $quiet): int
