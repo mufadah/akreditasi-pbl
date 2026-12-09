@@ -301,7 +301,7 @@ test('pda sync uses the browser fetcher when Cloudflare blocks the directory', f
     ]);
 
     $browserFetcher = Mockery::mock(PdaBrowserFetchService::class);
-    $browserFetcher->shouldReceive('fetch')
+    $browserFetcher->shouldReceive('fetchDosen')
         ->once()
         ->andReturn(['data' => $lecturers, 'profiles' => ['blocked-profile' => []]]);
     $syncService = new PdaDosenMasterSyncService($browserFetcher);

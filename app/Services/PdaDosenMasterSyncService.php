@@ -66,7 +66,7 @@ class PdaDosenMasterSyncService
                 throw $exception;
             }
 
-            $payload = $this->browserFetchService->fetch();
+            $payload = $this->browserFetchService->fetchDosen();
         }
 
         $lecturers = $this->directoryRows($payload);
@@ -153,7 +153,7 @@ class PdaDosenMasterSyncService
                     throw $exception;
                 }
 
-                $profiles = $this->profileMap($this->browserFetchService->fetch());
+                $profiles = $this->profileMap($this->browserFetchService->fetchDosen());
             }
         }
 
