@@ -348,8 +348,6 @@ test('pda publication sync imports publications from a json file without network
         @unlink($file);
     }
 
-    
-
     expect(Luaran::query()->where('nama_jurnal', 'Publikasi Dari File 2025')->value('id_dosen'))->toBe($dosen->id_dosen)
         ->and(Luaran::query()->where('nama_prosiding', 'Publikasi Dari File Halaman Dua')->exists())->toBeTrue()
         ->and(Luaran::query()->where('nama_jurnal', 'Publikasi Dari File 2020')->exists())->toBeFalse();

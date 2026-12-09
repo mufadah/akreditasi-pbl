@@ -9,6 +9,8 @@ use App\Models\BidangKeahlian;
 use App\Models\Dosen;
 use App\Models\JabatanAkademik;
 use App\Models\Pendidikan;
+use App\Services\PdaDosenMasterSyncService;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +18,7 @@ use Illuminate\Support\Facades\Validator;
 use Maatwebsite\Excel\Facades\Excel;
 use Maatwebsite\Excel\Validators\ValidationException;
 use OpenApi\Attributes as OA;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 #[OA\OpenApi(
@@ -125,6 +128,67 @@ class DosenController extends Controller
         return response()->json([
             'success' => true,
             'data' => $dosen,
+        ]);
+    }
+
+    #[OA\Post(
+        path: '/api/dosen/sync-pda',
+        tags: ['Dosen'],
+        summary: 'Sinkronisasi master dosen dan jabatan fungsional dari PDA',
+        description: 'Menjalankan sinkronisasi master dosen PDA. Hanya dapat digunakan oleh administrator.',
+        security: [['bearerAuth' => []]],
+        responses: [
+            new OA\Response(
+                response: 200,
+                description: 'Sinkronisasi master dosen berhasil dijalankan.',
+                content: new OA\JsonContent(
+                    type: 'object',
+                    properties: [
+                        new OA\Property(property: 'success', type: 'boolean', example: true),
+                        new OA\Property(property: 'message', type: 'string', example: 'Sinkronisasi master dosen PDA berhasil.'),
+                        new OA\Property(
+                            property: 'data',
+                            type: 'object',
+                            properties: [
+                                new OA\Property(property: 'created', type: 'integer', example: 3),
+                                new OA\Property(property: 'updated', type: 'integer', example: 5),
+                                new OA\Property(property: 'skipped', type: 'integer', example: 0),
+                                new OA\Property(property: 'semester', type: 'string', nullable: true, example: '2026/2027 Ganjil'),
+                            ],
+                        ),
+                    ],
+                ),
+            ),
+            new OA\Response(
+                response: 502,
+                description: 'PDA tidak dapat diakses atau memblokir pengambilan data.',
+                content: new OA\JsonContent(
+                    type: 'object',
+                    properties: [
+                        new OA\Property(property: 'success', type: 'boolean', example: false),
+                        new OA\Property(property: 'message', type: 'string', example: 'Sinkronisasi master dosen dari PDA gagal.'),
+                        new OA\Property(property: 'error', type: 'string', example: 'PDA mengembalikan HTTP 403 saat mengambil direktori dosen.'),
+                    ],
+                ),
+            ),
+        ],
+    )]
+    public function syncPda(PdaDosenMasterSyncService $syncService): JsonResponse
+    {
+        try {
+            $result = $syncService->sync();
+        } catch (ConnectionException|RuntimeException $exception) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Sinkronisasi master dosen dari PDA gagal.',
+                'error' => $exception->getMessage(),
+            ], 502);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Sinkronisasi master dosen PDA berhasil.',
+            'data' => $result,
         ]);
     }
 

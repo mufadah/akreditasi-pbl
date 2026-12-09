@@ -9,16 +9,22 @@ use Illuminate\Console\Command;
 use Illuminate\Http\Client\ConnectionException;
 use RuntimeException;
 
-#[Signature('pda:sync-dosen')]
+#[Signature('pda:sync-dosen {--file= : Impor data dosen dari file JSON lokal} {--no-browser : Nonaktifkan fallback browser otomatis}')]
 #[Description('Sinkronisasi master dosen TRK, Teknik Informatika, dan pengampu MKU dari PDA')]
 class SyncPdaDosenMasterCommand extends Command
 {
     public function handle(PdaDosenMasterSyncService $syncService): int
     {
-        $this->info('Mengambil direktori dan profil publik dosen PDA...');
+        $filePath = trim((string) $this->option('file'));
+        $this->info($filePath === ''
+            ? 'Mengambil direktori dan profil publik dosen PDA...'
+            : "Mengimpor master dosen dari file {$filePath}...");
 
         try {
-            $result = $syncService->sync();
+            $result = $syncService->sync(
+                filePath: $filePath !== '' ? $filePath : null,
+                useBrowser: ! (bool) $this->option('no-browser')
+            );
         } catch (ConnectionException|RuntimeException $exception) {
             $this->error($exception->getMessage());
 
