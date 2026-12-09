@@ -2,9 +2,6 @@
 
 namespace App\Exceptions;
 
-use Exception;
+use RuntimeException;
 
-class PdaBlockedException extends Exception
-{
-    //
-}
+class PdaBlockedException extends RuntimeException {}

@@ -190,4 +190,4 @@ test('role dosen ditolak dengan 403', function () {
 
 test('tanpa token ditolak dengan 401', function () {
     $this->getJson('/api/v1/rasio-per-prodi')->assertStatus(401);
-}); 
+});

@@ -95,7 +95,7 @@ class SyncPdaPublikasiCommand extends Command
                     }
 
                     $this->warn('Cloudflare memblokir akses langsung. Mengambil data lewat Chrome (butuh beberapa saat)...');
-                    $fetchedFile = app(PdaBrowserFetchService::class)->fetch(pages: $pages, year: $year);
+                    $fetchedFile = app(PdaBrowserFetchService::class)->fetchPublications(pages: $pages, year: $year);
                     $this->info("Data browser tersimpan di: {$fetchedFile}");
 
                     $result = $syncService->syncFromFile($fetchedFile, $year, $onItem);

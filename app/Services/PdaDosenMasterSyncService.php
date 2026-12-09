@@ -2,13 +2,17 @@
 
 namespace App\Services;
 
+use App\Exceptions\PdaBlockedException;
 use App\Models\Dosen;
 use App\Models\JabatanAkademik;
 use App\Models\Pendidikan;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use InvalidArgumentException;
+use JsonException;
 use RuntimeException;
 
 class PdaDosenMasterSyncService
@@ -21,6 +25,8 @@ class PdaDosenMasterSyncService
         'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36',
         'Referer' => 'https://pda.polines.ac.id/dosen?mode=tetap',
     ];
+
+    public function __construct(private PdaBrowserFetchService $browserFetchService) {}
 
     /**
      * @return array{
@@ -41,9 +47,30 @@ class PdaDosenMasterSyncService
      *     serdos_available: int
      * }
      */
-    public function sync(): array
-    {
-        $lecturers = $this->fetchLecturers();
+    public function sync(
+        ?array $directoryData = null,
+        ?string $filePath = null,
+        bool $useBrowser = true
+    ): array {
+        if ($directoryData !== null && $filePath !== null) {
+            throw new InvalidArgumentException('Berikan data dosen secara langsung atau file, bukan keduanya.');
+        }
+
+        $isLocalInput = $directoryData !== null || $filePath !== null;
+        try {
+            $payload = $filePath !== null
+                ? $this->loadDirectoryFile($filePath)
+                : ($directoryData ?? $this->fetchDirectoryPayload());
+        } catch (PdaBlockedException $exception) {
+            if (! $useBrowser) {
+                throw $exception;
+            }
+
+            $payload = $this->browserFetchService->fetchDosen();
+        }
+
+        $lecturers = $this->directoryRows($payload);
+        $profiles = $this->profileMap($payload);
         $existingDosen = Dosen::withTrashed()->with('jabatanAkademik')->get();
         $indexes = $this->buildIndexes($existingDosen);
         $updates = [];
@@ -70,14 +97,17 @@ class PdaDosenMasterSyncService
                 );
                 $position = $positionName !== null ? $this->findPosition($positionName) : null;
                 $currentName = trim((string) $match['dosen']->jabatanAkademik?->nama_jabatan);
-                $needsEnrichment = $currentName === ''
+                $isDefaultPosition = $currentName === ''
                     || mb_strtolower($currentName) === 'tenaga pengajar';
+                $isIncomingDefaultPosition = $positionName === 'Tenaga Pengajar';
 
-                if ($needsEnrichment && $position !== null && $position->id_jabatan !== $match['dosen']->id_jabatan) {
+                if ($position !== null
+                    && $position->id_jabatan !== $match['dosen']->id_jabatan
+                    && (! $isIncomingDefaultPosition || $isDefaultPosition)) {
                     $attributes['id_jabatan'] = $position->id_jabatan;
-                } elseif ($needsEnrichment && $positionName !== null && $position === null) {
+                } elseif ($positionName !== null && $position === null) {
                     $unmatched++;
-                } elseif (! $needsEnrichment) {
+                } elseif ($isIncomingDefaultPosition && ! $isDefaultPosition) {
                     $protected++;
                 }
 
@@ -115,7 +145,18 @@ class PdaDosenMasterSyncService
             $profileCandidates[] = $lecturers[0];
         }
 
-        [$profiles] = $this->fetchProfiles($profileCandidates);
+        if (! $isLocalInput && ! array_key_exists('profiles', $payload)) {
+            try {
+                [$profiles] = $this->fetchProfiles($profileCandidates);
+            } catch (PdaBlockedException $exception) {
+                if (! $useBrowser) {
+                    throw $exception;
+                }
+
+                $profiles = $this->profileMap($this->browserFetchService->fetchDosen());
+            }
+        }
+
         $semester = $this->latestSemester($profiles);
         $newMku = [];
 
@@ -192,25 +233,107 @@ class PdaDosenMasterSyncService
     }
 
     /**
-     * @return array<int, array<string, mixed>>
+     * @return array<string|int, mixed>
      */
-    private function fetchLecturers(): array
+    private function fetchDirectoryPayload(): array
     {
         $response = Http::withHeaders(self::REQUEST_HEADERS)
             ->acceptJson()
             ->timeout(30)
             ->get(self::DIRECTORY_URL, ['limit' => 500]);
 
+        if ($this->isCloudflareChallenge($response)) {
+            throw new PdaBlockedException(
+                "PDA mengembalikan HTTP {$response->status()} saat mengambil direktori dosen."
+            );
+        }
+
         if (! $response->successful()) {
             throw new RuntimeException("PDA mengembalikan HTTP {$response->status()} saat mengambil direktori dosen.");
         }
 
         $payload = $response->json();
-        if (! is_array($payload) || ! is_array($payload['data'] ?? null)) {
+        if (! is_array($payload)) {
             throw new RuntimeException('Format direktori dosen PDA tidak berisi daftar data yang dikenali.');
         }
 
-        return array_values(array_filter($payload['data'], 'is_array'));
+        return $payload;
+    }
+
+    /**
+     * @return array<string|int, mixed>
+     */
+    private function loadDirectoryFile(string $filePath): array
+    {
+        $path = preg_match('/^(?:[A-Za-z]:[\\\\\/]|[\\\\\/]{2})/', $filePath) === 1
+            ? $filePath
+            : base_path($filePath);
+
+        if (! is_file($path) || ! is_readable($path)) {
+            throw new RuntimeException("File data dosen PDA tidak ditemukan atau tidak dapat dibaca: {$filePath}");
+        }
+
+        $contents = file_get_contents($path);
+        if ($contents === false) {
+            throw new RuntimeException("File data dosen PDA tidak dapat dibaca: {$filePath}");
+        }
+
+        try {
+            $payload = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
+        } catch (JsonException $exception) {
+            throw new RuntimeException("File data dosen PDA bukan JSON yang valid: {$filePath}", previous: $exception);
+        }
+
+        if (! is_array($payload)) {
+            throw new RuntimeException('File data dosen PDA tidak berisi objek atau daftar JSON yang dikenali.');
+        }
+
+        return $payload;
+    }
+
+    /**
+     * @param  array<string|int, mixed>  $payload
+     * @return array<int, array<string, mixed>>
+     */
+    private function directoryRows(array $payload): array
+    {
+        $rows = array_is_list($payload) ? $payload : ($payload['data'] ?? null);
+        if (! is_array($rows) || ! array_is_list($rows)) {
+            throw new RuntimeException('Format direktori dosen PDA tidak berisi daftar data yang dikenali.');
+        }
+
+        return array_values(array_filter($rows, 'is_array'));
+    }
+
+    /**
+     * @param  array<string|int, mixed>  $payload
+     * @return array<string|int, array<string, mixed>>
+     */
+    private function profileMap(array $payload): array
+    {
+        if (! array_key_exists('profiles', $payload)) {
+            return [];
+        }
+
+        $profiles = $payload['profiles'];
+        if (! is_array($profiles)) {
+            throw new RuntimeException('Format profil dosen PDA tidak berisi objek yang dikenali.');
+        }
+
+        foreach ($profiles as $profile) {
+            if (! is_array($profile)) {
+                throw new RuntimeException('Format profil dosen PDA berisi data yang tidak dikenali.');
+            }
+        }
+
+        return $profiles;
+    }
+
+    private function isCloudflareChallenge(Response $response): bool
+    {
+        return $response->status() === 403
+            || trim($response->header('cf-mitigated')) !== ''
+            || str_contains(mb_strtolower($response->body()), 'just a moment');
     }
 
     /**
@@ -245,6 +368,12 @@ class PdaDosenMasterSyncService
                 $failures[] = "{$slug} ({$exception->getMessage()})";
 
                 continue;
+            }
+
+            if ($this->isCloudflareChallenge($response)) {
+                throw new PdaBlockedException(
+                    "PDA memblokir pengambilan profil dosen {$slug} dengan Cloudflare challenge (HTTP {$response->status()})."
+                );
             }
 
             if (! $response->successful()) {
@@ -432,14 +561,20 @@ class PdaDosenMasterSyncService
             return null;
         }
 
-        return match ($normalized) {
-            'asisten ahli' => 'Asisten Ahli',
-            'lektor' => 'Lektor',
+        foreach ([
+            'guru besar' => 'Guru Besar',
+            'profesor' => 'Guru Besar',
             'lektor kepala' => 'Lektor Kepala',
-            'guru besar', 'profesor' => 'Guru Besar',
+            'lektor' => 'Lektor',
+            'asisten ahli' => 'Asisten Ahli',
             'tenaga pengajar' => 'Tenaga Pengajar',
-            default => null,
-        };
+        ] as $fragment => $positionName) {
+            if (str_contains($normalized, $fragment)) {
+                return $positionName;
+            }
+        }
+
+        return null;
     }
 
     private function findPosition(string $positionName): ?JabatanAkademik
