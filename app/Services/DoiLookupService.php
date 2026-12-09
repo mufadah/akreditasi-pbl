@@ -11,6 +11,8 @@ class DoiLookupService
 
     private const OPENALEX_URL = 'https://api.openalex.org/works';
 
+    private const DOI_PATTERN = '~(10\.\d{4,9}/[^\s<>"\']+)~i';
+
     private const MIN_TITLE_LENGTH = 15;
 
     private const MIN_SIMILARITY = 0.9;
@@ -27,6 +29,50 @@ class DoiLookupService
         }
 
         return $this->lookupCrossref($title, $year) ?? $this->lookupOpenAlex($title, $year);
+    }
+
+    /**
+     * Cari DOI di halaman tujuan sebuah tautan jurnal, buku, prosiding, atau keluaran lain.
+     */
+    public function findDoiInUrl(string $url): ?string
+    {
+        $value = trim(html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+
+        if ($value === '') {
+            return null;
+        }
+
+        if (($doi = $this->extractDoi($value)) !== null) {
+            return $doi;
+        }
+
+        if (filter_var($value, FILTER_VALIDATE_URL) === false) {
+            return null;
+        }
+
+        $scheme = parse_url($value, PHP_URL_SCHEME);
+
+        if (! is_string($scheme) || ! in_array(strtolower($scheme), ['http', 'https'], true)) {
+            return null;
+        }
+
+        try {
+            $response = Http::withHeaders([
+                'User-Agent' => 'akreditasi-pbl/1.0 (mailto:admin@polines.ac.id)',
+                'Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            ])
+                ->timeout(15)
+                ->retry(2, 500, throw: false)
+                ->get($value);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        if (! $response->successful()) {
+            return null;
+        }
+
+        return $this->extractDoiFromHtml($response->body());
     }
 
     /**
@@ -184,8 +230,106 @@ class DoiLookupService
         return trim($title);
     }
 
+    private function extractDoiFromHtml(string $html): ?string
+    {
+        $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $wantedMetaNames = [
+            'bepress_citation_doi',
+            'citation_doi',
+            'citation_publication_doi',
+            'dc.identifier',
+            'dc.identifier.doi',
+            'dc.identifier.uri',
+            'doi',
+            'prism.doi',
+        ];
+
+        if (preg_match_all('/<meta\b[^>]*>/i', $html, $metaTags)) {
+            foreach ($metaTags[0] as $tag) {
+                $name = $this->htmlAttribute($tag, 'name')
+                    ?? $this->htmlAttribute($tag, 'property')
+                    ?? $this->htmlAttribute($tag, 'itemprop');
+
+                if (! in_array(strtolower(trim($name ?? '')), $wantedMetaNames, true)) {
+                    continue;
+                }
+
+                $content = $this->htmlAttribute($tag, 'content');
+
+                if ($content !== null && ($doi = $this->extractDoi($content)) !== null) {
+                    return $doi;
+                }
+            }
+        }
+
+        if (preg_match_all('/<(?:a|link)\b[^>]*>/i', $html, $linkTags)) {
+            foreach ($linkTags[0] as $tag) {
+                $href = $this->htmlAttribute($tag, 'href');
+
+                if ($href !== null && ($doi = $this->extractDoi($href)) !== null) {
+                    return $doi;
+                }
+            }
+        }
+
+        return $this->extractDoi($html);
+    }
+
+    private function htmlAttribute(string $tag, string $attribute): ?string
+    {
+        $attributeName = preg_quote($attribute, '~');
+        $patterns = [
+            '~\b'.$attributeName.'\s*=\s*"([^"]*)"~i',
+            "~\b".$attributeName."\s*=\s*'([^']*)'~i",
+            '~\b'.$attributeName.'\s*=\s*([^\s>]+)~i',
+        ];
+
+        foreach ($patterns as $pattern) {
+            if (preg_match($pattern, $tag, $matches) === 1) {
+                return html_entity_decode($matches[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            }
+        }
+
+        return null;
+    }
+
+    private function extractDoi(string $value): ?string
+    {
+        $value = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        if (preg_match(self::DOI_PATTERN, $value, $matches) !== 1) {
+            return null;
+        }
+
+        $doi = $this->trimDoi($matches[1]);
+
+        return $doi !== '' ? $doi : null;
+    }
+
+    private function trimDoi(string $doi): string
+    {
+        $doi = rtrim($doi, " \t\r\n.,;");
+
+        foreach ([')' => '(', ']' => '[', '}' => '{'] as $closing => $opening) {
+            if (str_ends_with($doi, $closing) && ! str_contains($doi, $opening)) {
+                $doi = rtrim($doi, $closing);
+            }
+        }
+
+        return $doi;
+    }
+
     private function normalizeDoi(string $doi): string
     {
-        return preg_replace('~^https?://(dx\.)?doi\.org/~i', '', trim($doi)) ?? trim($doi);
+        $trimmed = trim($doi);
+
+        if (($extracted = $this->extractDoi($trimmed)) !== null) {
+            return $extracted;
+        }
+
+        $trimmed = preg_replace('~^https?://(dx\.)?doi\.org/~i', '', $trimmed) ?? $trimmed;
+        $trimmed = preg_replace('~^doi:\s*~i', '', $trimmed) ?? $trimmed;
+
+        return rtrim($trimmed, '.,;');
     }
 }

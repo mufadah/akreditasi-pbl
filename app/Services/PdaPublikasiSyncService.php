@@ -272,6 +272,9 @@ class PdaPublikasiSyncService
             ];
         }
         $url = $this->stringValue($this->firstValue($item, $urlFields));
+        if ($doi !== '') {
+            $doi = $this->extractDoi($doi) ?? '';
+        }
         if ($doi === '' && $url !== '') {
             $doi = $this->extractDoi($url) ?? '';
         }

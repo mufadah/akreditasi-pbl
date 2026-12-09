@@ -29,21 +29,34 @@ class LuaranEnrichDoiCommand extends Command
 
         $query = Luaran::query()
             ->with('jenisLuaran')
-            ->where(function ($query) use ($force): void {
-                $query->where(function ($query): void {
-                    $query->whereNotNull('nama_jurnal')->where('nama_jurnal', '!=', '');
-                })->orWhere(function ($query): void {
-                    $query->whereNotNull('nama_prosiding')->where('nama_prosiding', '!=', '');
-                });
-
-                if (! $force) {
-                    $query->where(function ($query): void {
-                        $query->whereNull('doi')->orWhere('doi', '')
-                            ->orWhereNull('doi_prosiding')->orWhere('doi_prosiding', '');
+            ->where(function ($query): void {
+                foreach ([
+                    'nama_jurnal',
+                    'nama_prosiding',
+                    'nama_seminar',
+                    'judul_buku',
+                    'judul_hak_cipta',
+                    'nama_produk',
+                    'judul_publikasi',
+                    'tautan_jurnal',
+                    'tautan_buku',
+                    'tautan_seminar',
+                    'tautan_hki',
+                    'tautan_produk',
+                ] as $field) {
+                    $query->orWhere(function ($query) use ($field): void {
+                        $query->whereNotNull($field)->where($field, '!=', '');
                     });
                 }
             })
             ->orderBy('id_luaran');
+
+        if (! $force) {
+            $query->where(function ($query): void {
+                $query->whereNull('doi')->orWhere('doi', '')
+                    ->orWhereNull('doi_prosiding')->orWhere('doi_prosiding', '');
+            });
+        }
 
         if ($afterId > 0) {
             $query->where('id_luaran', '>', $afterId);
@@ -69,15 +82,32 @@ class LuaranEnrichDoiCommand extends Command
         foreach ($candidates as $luaran) {
             $isProsiding = str_contains(mb_strtolower((string) $luaran->jenisLuaran?->nama_jenis_luaran), 'prosiding');
             $column = $isProsiding ? 'doi_prosiding' : 'doi';
-            $title = $isProsiding ? $luaran->nama_prosiding : $luaran->nama_jurnal;
+            $title = $this->titleForDoi($luaran, $isProsiding);
+            $storedTautanUrls = $this->storedTautanUrls($luaran);
 
-            if (! is_string($title) || trim($title) === '' || (! $force && filled($luaran->{$column}))) {
+            if (! $force && filled($luaran->{$column})) {
                 $skipped++;
 
                 continue;
             }
 
-            $doi = $this->doiFromStoredTautan($luaran, $isProsiding) ?? $lookupService->lookup($title, $luaran->tahun_terbit);
+            if ($title === '' && $storedTautanUrls === []) {
+                $skipped++;
+
+                continue;
+            }
+
+            $doi = null;
+
+            foreach ($storedTautanUrls as $url) {
+                if (($doi = $lookupService->findDoiInUrl($url)) !== null) {
+                    break;
+                }
+            }
+
+            if ($doi === null && $title !== '') {
+                $doi = $lookupService->lookup($title, $luaran->tahun_terbit);
+            }
 
             if ($doi !== null && $verify && ! $lookupService->isRegistered($doi)) {
                 $unregistered++;
@@ -139,25 +169,49 @@ class LuaranEnrichDoiCommand extends Command
         return self::SUCCESS;
     }
 
-    private function doiFromStoredTautan(Luaran $luaran, bool $isProsiding): ?string
+    private function titleForDoi(Luaran $luaran, bool $isProsiding): string
     {
-        $tautanFields = $isProsiding
-            ? ['tautan_seminar', 'tautan_prosiding']
-            : ['tautan_jurnal', 'tautan_buku'];
+        $fields = $isProsiding
+            ? ['nama_prosiding', 'nama_seminar']
+            : ['nama_jurnal', 'judul_buku', 'judul_hak_cipta', 'nama_produk', 'judul_publikasi'];
 
-        foreach ($tautanFields as $field) {
-            $value = trim((string) ($luaran->{$field} ?? ''));
+        foreach ($fields as $field) {
+            $value = $luaran->{$field} ?? null;
 
-            if ($value === '') {
-                continue;
-            }
-
-            if (preg_match('~(10\.\d{4,9}/[^\s<>"\']+)~i', $value, $matches) === 1) {
-                return rtrim($matches[1], '.,;');
+            if (is_scalar($value) && trim((string) $value) !== '') {
+                return trim((string) $value);
             }
         }
 
-        return null;
+        return '';
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function storedTautanUrls(Luaran $luaran): array
+    {
+        $urls = [];
+
+        foreach ([
+            'tautan_jurnal',
+            'tautan_buku',
+            'tautan_seminar',
+            'tautan_prosiding',
+            'tautan_hki',
+            'tautan_produk',
+            'tautan',
+            'url',
+            'link',
+        ] as $field) {
+            $value = trim((string) ($luaran->{$field} ?? ''));
+
+            if ($value !== '') {
+                $urls[] = $value;
+            }
+        }
+
+        return array_values(array_unique($urls));
     }
 
     private function verifyExisting(DoiLookupService $lookupService, bool $dryRun, int $sleep, bool $quiet): int

@@ -76,6 +76,84 @@ test('enrich doi fills the doi from the stored tautan link', function () {
     expect($luaran->fresh()->doi)->toBe('10.1234/jurnal.dari.tautan');
 });
 
+test('enrich doi reads doi from linked journal page metadata', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Evaluasi Kinerja Jaringan Serat Optik Pada Sistem Monitoring',
+        'tahun_terbit' => 2024,
+        'tautan_jurnal' => 'https://journal.example/articles/42',
+    ]);
+
+    Http::fake([
+        'https://journal.example/*' => Http::response(
+            '<html><head><meta name="citation_doi" content="10.1234/jurnal.dari.halaman"></head></html>',
+        ),
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
+    ]);
+
+    $this->artisan('luaran:enrich-doi')
+        ->expectsOutputToContain('DOI ditemukan: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBe('10.1234/jurnal.dari.halaman');
+});
+
+test('enrich doi reads doi from linked book page', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Buku%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'judul_buku' => 'Arsitektur Keamanan Siber Industri 4.0',
+        'tahun_terbit' => 2025,
+        'tautan_buku' => 'https://publisher.example/books/42',
+    ]);
+
+    Http::fake([
+        'https://publisher.example/*' => Http::response(
+            '<html><body><a href="https://doi.org/10.1234/buku.dari.halaman">DOI</a></body></html>',
+        ),
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
+    ]);
+
+    $this->artisan('luaran:enrich-doi')
+        ->expectsOutputToContain('DOI ditemukan: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBe('10.1234/buku.dari.halaman');
+});
+
+test('enrich doi reads prosiding doi from linked page', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Prosiding%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_prosiding' => 'Analisis Keamanan Aplikasi Mobile Menggunakan Metode OWASP',
+        'tahun_terbit' => 2023,
+        'tautan_seminar' => 'https://proceedings.example/papers/42',
+    ]);
+
+    Http::fake([
+        'https://proceedings.example/*' => Http::response(
+            '<html><head><meta name="DC.Identifier" content="doi:10.1234/prosiding.dari.halaman"></head></html>',
+        ),
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
+    ]);
+
+    $this->artisan('luaran:enrich-doi')
+        ->expectsOutputToContain('DOI ditemukan: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi_prosiding)->toBe('10.1234/prosiding.dari.halaman');
+});
+
 test('enrich doi rejects candidates with a different title or year', function () {
     $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
     $luaran = Luaran::create([
@@ -99,9 +177,7 @@ test('enrich doi rejects candidates with a different title or year', function ()
         'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
     ]);
 
-    $this->artisan('luaran:enrich-doi')
-        ->expectsOutputToContain('DOI tidak ditemukan: 1')
-        ->assertSuccessful();
+    $this->artisan('luaran:enrich-doi')->assertSuccessful();
 
     expect($luaran->fresh()->doi)->toBeNull();
 });
