@@ -39,6 +39,17 @@ class DoiLookupService
      */
     public function findDoiInUrl(string $url): ?string
     {
+        return $this->findDoiInUrlEvidence($url)['doi'] ?? null;
+    }
+
+    /**
+     * Cari DOI beserta tingkat kepercayaannya. DOI yang tercetak langsung di
+     * halaman/PDF sumber dianggap terpercaya walau belum terdaftar di doi.org.
+     *
+     * @return array{doi: string, trusted: bool}|null
+     */
+    public function findDoiInUrlEvidence(string $url): ?array
+    {
         $value = trim(html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
 
         if ($value === '') {
@@ -46,7 +57,7 @@ class DoiLookupService
         }
 
         if (($doi = $this->extractDoi($value)) !== null) {
-            return $doi;
+            return ['doi' => $doi, 'trusted' => true];
         }
 
         if (filter_var($value, FILTER_VALIDATE_URL) === false) {
@@ -81,14 +92,18 @@ class DoiLookupService
         $contentType = mb_strtolower((string) $response->header('Content-Type'));
 
         if ($this->looksLikePdf($value, $contentType, $body)) {
-            return $this->extractDoiFromPdf($body);
+            return $this->extractDoiFromPdfEvidence($body);
         }
 
-        if (($doi = $this->extractDoiFromHtml($body)) !== null) {
-            return $doi;
+        if (($evidence = $this->extractDoiFromHtmlEvidence($body)) !== null) {
+            return $evidence;
         }
 
-        return $this->extractDoiFromLinkedPdf($body, $value);
+        if (($doi = $this->extractDoiFromLinkedPdf($body, $value)) !== null) {
+            return ['doi' => $doi, 'trusted' => true];
+        }
+
+        return null;
     }
 
     /**
@@ -246,7 +261,10 @@ class DoiLookupService
         return trim($title);
     }
 
-    private function extractDoiFromHtml(string $html): ?string
+    /**
+     * @return array{doi: string, trusted: bool}|null
+     */
+    private function extractDoiFromHtmlEvidence(string $html): ?array
     {
         $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $wantedMetaNames = [
@@ -273,7 +291,7 @@ class DoiLookupService
                 $content = $this->htmlAttribute($tag, 'content');
 
                 if ($content !== null && ($doi = $this->extractDoi($content)) !== null) {
-                    return $doi;
+                    return ['doi' => $doi, 'trusted' => true];
                 }
             }
         }
@@ -283,12 +301,16 @@ class DoiLookupService
                 $href = $this->htmlAttribute($tag, 'href');
 
                 if ($href !== null && ($doi = $this->extractDoi($href)) !== null) {
-                    return $doi;
+                    return ['doi' => $doi, 'trusted' => false];
                 }
             }
         }
 
-        return $this->extractDoi($html);
+        if (($doi = $this->extractDoi($html)) !== null) {
+            return ['doi' => $doi, 'trusted' => false];
+        }
+
+        return null;
     }
 
     /**
@@ -509,8 +531,10 @@ class DoiLookupService
 
     /**
      * Ambil DOI dari PDF: metadata, header halaman pertama, atau DOI tunggal yang juga ada di halaman pertama.
+     *
+     * @return array{doi: string, trusted: bool}|null
      */
-    private function extractDoiFromPdf(string $content): ?string
+    private function extractDoiFromPdfEvidence(string $content): ?array
     {
         if ($content === '' || strlen($content) > self::MAX_PDF_BYTES) {
             return null;
@@ -536,7 +560,7 @@ class DoiLookupService
             }
 
             if (is_string($value) && ($doi = $this->extractDoi($value)) !== null) {
-                return $doi;
+                return ['doi' => $doi, 'trusted' => true];
             }
         }
 
@@ -548,7 +572,7 @@ class DoiLookupService
         }
 
         if (($doi = $this->extractDoi(mb_substr($firstPageText, 0, 2000))) !== null) {
-            return $doi;
+            return ['doi' => $doi, 'trusted' => true];
         }
 
         try {
@@ -561,10 +585,15 @@ class DoiLookupService
         $allDois = $this->collectDois($allText);
 
         if (count($allDois) === 1 && count($firstPageDois) === 1) {
-            return $firstPageDois[0];
+            return ['doi' => $firstPageDois[0], 'trusted' => true];
         }
 
         return null;
+    }
+
+    private function extractDoiFromPdf(string $content): ?string
+    {
+        return $this->extractDoiFromPdfEvidence($content)['doi'] ?? null;
     }
 
     /**

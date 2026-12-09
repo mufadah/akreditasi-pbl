@@ -8,7 +8,7 @@ use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 
-#[Signature('luaran:enrich-doi {--limit=0 : Batas jumlah luaran yang diproses (0 = semua)} {--after-id=0 : Hanya proses luaran dengan id di atas nilai ini} {--force : Periksa ulang luaran yang sudah punya DOI} {--dry-run : Hanya tampilkan hasil tanpa menyimpan} {--no-verify : Simpan DOI tanpa cek ke doi.org} {--verify-only : Hanya periksa DOI tersimpan, kosongkan yang tidak terdaftar} {--sleep=200 : Jeda antar permintaan dalam milidetik} {--ringkas : Tanpa rincian per luaran}')]
+#[Signature('luaran:enrich-doi {--limit=0 : Batas jumlah luaran yang diproses (0 = semua)} {--after-id=0 : Hanya proses luaran dengan id di atas nilai ini} {--force : Periksa ulang luaran yang sudah punya DOI} {--dry-run : Hanya tampilkan hasil tanpa menyimpan} {--no-verify : Simpan DOI tanpa cek ke doi.org} {--trust-source : Simpan DOI yang tercetak di halaman/PDF sumber walau belum terdaftar di doi.org} {--verify-only : Hanya periksa DOI tersimpan, kosongkan yang tidak terdaftar} {--sleep=200 : Jeda antar permintaan dalam milidetik} {--ringkas : Tanpa rincian per luaran}')]
 #[Description('Cari dan isi DOI luaran yang masih kosong lewat Crossref/OpenAlex')]
 class LuaranEnrichDoiCommand extends Command
 {
@@ -20,6 +20,7 @@ class LuaranEnrichDoiCommand extends Command
         $limit = max(0, (int) $this->option('limit'));
         $afterId = max(0, (int) $this->option('after-id'));
         $quiet = (bool) $this->option('ringkas');
+        $trustSource = (bool) $this->option('trust-source');
 
         if ($this->option('verify-only')) {
             return $this->verifyExisting($lookupService, $dryRun, $sleep, $quiet);
@@ -77,6 +78,7 @@ class LuaranEnrichDoiCommand extends Command
         $found = 0;
         $notFound = 0;
         $unregistered = 0;
+        $unregisteredSaved = 0;
         $skipped = 0;
 
         foreach ($candidates as $luaran) {
@@ -98,29 +100,42 @@ class LuaranEnrichDoiCommand extends Command
             }
 
             $doi = null;
+            $trusted = false;
 
             foreach ($storedTautanUrls as $url) {
-                if (($doi = $lookupService->findDoiInUrl($url)) !== null) {
+                $evidence = $lookupService->findDoiInUrlEvidence($url);
+
+                if ($evidence !== null) {
+                    $doi = $evidence['doi'];
+                    $trusted = $evidence['trusted'];
+
                     break;
                 }
             }
 
             if ($doi === null && $title !== '') {
                 $doi = $lookupService->lookup($title, $luaran->tahun_terbit);
+                $trusted = false;
             }
 
+            $savedUnregistered = false;
+
             if ($doi !== null && $verify && ! $lookupService->isRegistered($doi)) {
-                $unregistered++;
+                if (! ($trustSource && $trusted)) {
+                    $unregistered++;
 
-                if (! $quiet) {
-                    $this->line("   <fg=yellow>tidak terdaftar</> | {$luaran->tahun_terbit} | ".mb_substr($title, 0, 70));
+                    if (! $quiet) {
+                        $this->line("   <fg=yellow>tidak terdaftar</> | {$luaran->tahun_terbit} | ".mb_substr($title, 0, 70));
+                    }
+
+                    if ($sleep > 0) {
+                        usleep($sleep * 1000);
+                    }
+
+                    continue;
                 }
 
-                if ($sleep > 0) {
-                    usleep($sleep * 1000);
-                }
-
-                continue;
+                $savedUnregistered = true;
             }
 
             if ($doi === null) {
@@ -139,8 +154,16 @@ class LuaranEnrichDoiCommand extends Command
 
             $found++;
 
+            if ($savedUnregistered) {
+                $unregisteredSaved++;
+            }
+
             if (! $quiet) {
-                $this->line("   <fg=green;options=bold>{$doi}</> | {$luaran->tahun_terbit} | ".mb_substr($title, 0, 70));
+                $label = $savedUnregistered
+                    ? "<fg=yellow>{$doi} (belum terdaftar, disimpan dari sumber)</>"
+                    : "<fg=green;options=bold>{$doi}</>";
+
+                $this->line("   {$label} | {$luaran->tahun_terbit} | ".mb_substr($title, 0, 70));
             }
 
             if (! $dryRun) {
@@ -164,6 +187,11 @@ class LuaranEnrichDoiCommand extends Command
         $this->info("DOI ditemukan: {$found}");
         $this->info("DOI tidak ditemukan: {$notFound}");
         $this->info("DOI tidak terdaftar: {$unregistered}");
+
+        if ($unregisteredSaved > 0) {
+            $this->info("DOI belum terdaftar (disimpan dari sumber): {$unregisteredSaved}");
+        }
+
         $this->info("Dilewati: {$skipped}".($dryRun ? ' (dry-run, tidak disimpan)' : ''));
 
         return self::SUCCESS;

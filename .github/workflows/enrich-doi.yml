@@ -1,0 +1,32 @@
+name: Enrich DOI otomatis
+
+on:
+  schedule:
+    # Setiap Senin pukul 02:00 WIB (Minggu 19:00 UTC).
+    - cron: '0 19 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: enrich-doi-production
+  cancel-in-progress: false
+
+jobs:
+  enrich:
+    runs-on: self-hosted
+    timeout-minutes: 45
+
+    steps:
+      - name: Isi DOI yang masih kosong
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          php artisan luaran:enrich-doi \
+            --no-interaction \
+            --trust-source \
+            --ringkas

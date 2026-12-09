@@ -423,6 +423,117 @@ test('doi lookup trims url query parameters from a doi embedded in a link', func
         ->toBe('10.1234/artikel.satu');
 });
 
+test('trust source saves an unregistered doi printed in page metadata', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Evaluasi Kinerja Jaringan Serat Optik Pada Sistem Monitoring',
+        'tahun_terbit' => 2024,
+        'tautan_jurnal' => 'https://journal.example/articles/42',
+    ]);
+
+    Http::fake([
+        'https://journal.example/*' => Http::response(
+            '<html><head><meta name="citation_doi" content="10.9999/baru.belum.terdaftar"></head></html>',
+        ),
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response([], 404),
+    ]);
+
+    $this->artisan('luaran:enrich-doi --trust-source')
+        ->expectsOutputToContain('DOI belum terdaftar (disimpan dari sumber): 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBe('10.9999/baru.belum.terdaftar');
+});
+
+test('trust source ignores an unregistered doi taken from a generic html link', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Evaluasi Kinerja Jaringan Serat Optik Pada Sistem Monitoring',
+        'tahun_terbit' => 2024,
+        'tautan_jurnal' => 'https://journal.example/articles/43',
+    ]);
+
+    Http::fake([
+        'https://journal.example/*' => Http::response(
+            '<html><body><a href="https://doi.org/10.9999/referensi.belum.terdaftar">Referensi</a></body></html>',
+        ),
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response([], 404),
+    ]);
+
+    $this->artisan('luaran:enrich-doi --trust-source')
+        ->expectsOutputToContain('DOI tidak terdaftar: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBeNull();
+});
+
+test('trust source ignores an unregistered doi found by title lookup', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Metode Pengukuran Kualitas Layanan Sistem Informasi Akademik',
+        'tahun_terbit' => 2025,
+    ]);
+
+    Http::fake([
+        'api.crossref.org/*' => Http::response([
+            'message' => [
+                'items' => [[
+                    'DOI' => '10.9999/belum.terdaftar',
+                    'title' => ['Metode Pengukuran Kualitas Layanan Sistem Informasi Akademik'],
+                    'issued' => ['date-parts' => [[2025]]],
+                ]],
+            ],
+        ]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response([], 404),
+    ]);
+
+    $this->artisan('luaran:enrich-doi --trust-source')
+        ->expectsOutputToContain('DOI tidak terdaftar: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBeNull();
+});
+
+test('trust source saves an unregistered doi printed on a pdf first page', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Evaluasi Kinerja Jaringan Serat Optik Pada Sistem Monitoring',
+        'tahun_terbit' => 2024,
+        'tautan_jurnal' => 'https://journal.example/files/45.pdf',
+    ]);
+
+    $pdf = doiTestPdf(
+        '<p>Evaluasi Kinerja Jaringan Serat Optik Pada Sistem Monitoring</p>'
+        .'<p>DOI: 10.9999/pdf.belum.terdaftar</p>'
+    );
+
+    Http::fake([
+        'https://journal.example/*' => Http::response($pdf, 200, ['Content-Type' => 'application/pdf']),
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response([], 404),
+    ]);
+
+    $this->artisan('luaran:enrich-doi --trust-source')
+        ->expectsOutputToContain('DOI belum terdaftar (disimpan dari sumber): 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBe('10.9999/pdf.belum.terdaftar');
+});
+
 function doiTestPdf(string $body): string
 {
     $dompdf = new Dompdf;
