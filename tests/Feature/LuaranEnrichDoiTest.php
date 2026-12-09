@@ -363,6 +363,59 @@ test('enrich doi ignores a single reference doi on a later page', function () {
     expect($luaran->fresh()->doi)->toBeNull();
 });
 
+test('doi lookup follows a pdf link on a galley page', function () {
+    $service = app(DoiLookupService::class);
+    $pdf = doiTestPdf(
+        '<p>A Systematic Review of Artificial Intelligence</p>'
+        .'<p>https://doi.org/10.1234/kinetik.contoh</p>'
+    );
+
+    Http::fake([
+        'https://journal.example/index.php/kinetik/article/view/*' => Http::response(
+            '<html><body><a href="https://journal.example/index.php/kinetik/article/download/1772/124/125">Download PDF</a></body></html>',
+        ),
+        'https://journal.example/index.php/kinetik/article/download/*' => Http::response($pdf, 200, ['Content-Type' => 'application/pdf']),
+    ]);
+
+    expect($service->findDoiInUrl('https://journal.example/index.php/kinetik/article/view/1772/124'))
+        ->toBe('10.1234/kinetik.contoh');
+});
+
+test('doi lookup follows a relative citation pdf url meta', function () {
+    $service = app(DoiLookupService::class);
+    $pdf = doiTestPdf('<p>DOI: 10.1234/meta.pdf</p>');
+
+    Http::fake([
+        'https://journal.example/article/1' => Http::response(
+            '<html><head><meta name="citation_pdf_url" content="/files/1.pdf"></head></html>',
+        ),
+        'https://journal.example/files/1.pdf' => Http::response($pdf, 200, ['Content-Type' => 'application/pdf']),
+    ]);
+
+    expect($service->findDoiInUrl('https://journal.example/article/1'))
+        ->toBe('10.1234/meta.pdf');
+});
+
+test('doi lookup ignores reference dois in a pdf linked from a galley page', function () {
+    $service = app(DoiLookupService::class);
+    $pdf = doiTestPdf(
+        '<p>Halaman pertama tanpa doi.</p>'
+        .'<div style="page-break-before: always;"></div>'
+        .'<p>Daftar Pustaka</p>'
+        .'<p>10.1111/referensi.satu</p>'
+    );
+
+    Http::fake([
+        'https://journal.example/index.php/kinetik/article/view/*' => Http::response(
+            '<html><body><a href="https://journal.example/index.php/kinetik/article/download/1772/124/125">Download PDF</a></body></html>',
+        ),
+        'https://journal.example/index.php/kinetik/article/download/*' => Http::response($pdf, 200, ['Content-Type' => 'application/pdf']),
+    ]);
+
+    expect($service->findDoiInUrl('https://journal.example/index.php/kinetik/article/view/1772/124'))
+        ->toBeNull();
+});
+
 test('doi lookup trims url query parameters from a doi embedded in a link', function () {
     $service = app(DoiLookupService::class);
 

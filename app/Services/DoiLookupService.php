@@ -84,7 +84,11 @@ class DoiLookupService
             return $this->extractDoiFromPdf($body);
         }
 
-        return $this->extractDoiFromHtml($body);
+        if (($doi = $this->extractDoiFromHtml($body)) !== null) {
+            return $doi;
+        }
+
+        return $this->extractDoiFromLinkedPdf($body, $value);
     }
 
     /**
@@ -285,6 +289,188 @@ class DoiLookupService
         }
 
         return $this->extractDoi($html);
+    }
+
+    /**
+     * Ikuti tautan PDF di halaman galley (misalnya OJS) lalu baca DOI dari PDF-nya.
+     */
+    private function extractDoiFromLinkedPdf(string $html, string $pageUrl): ?string
+    {
+        $pdfUrl = $this->findPdfUrl($html, $pageUrl);
+
+        if ($pdfUrl === null || $pdfUrl === $pageUrl) {
+            return null;
+        }
+
+        try {
+            $response = Http::withHeaders([
+                'User-Agent' => 'akreditasi-pbl/1.0 (mailto:admin@polines.ac.id)',
+                'Accept' => 'application/pdf,*/*;q=0.8',
+            ])
+                ->timeout(20)
+                ->retry(2, 500, throw: false)
+                ->get($pdfUrl);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        if (! $response->successful()) {
+            return null;
+        }
+
+        $body = $response->body();
+        $contentType = mb_strtolower((string) $response->header('Content-Type'));
+
+        if (! $this->looksLikePdf($pdfUrl, $contentType, $body)) {
+            return null;
+        }
+
+        return $this->extractDoiFromPdf($body);
+    }
+
+    private function findPdfUrl(string $html, string $baseUrl): ?string
+    {
+        $candidates = [];
+
+        if (preg_match_all('/<meta\b[^>]*>/i', $html, $tags)) {
+            foreach ($tags[0] as $tag) {
+                $name = mb_strtolower(trim((string) ($this->htmlAttribute($tag, 'name') ?? $this->htmlAttribute($tag, 'property'))));
+
+                if (! in_array($name, ['bepress_citation_pdf_url', 'citation_pdf_url'], true)) {
+                    continue;
+                }
+
+                $content = $this->htmlAttribute($tag, 'content');
+
+                if ($content !== null) {
+                    $candidates[] = $content;
+                }
+            }
+        }
+
+        if (preg_match_all('/<(?:a|iframe|embed|link|object)\b[^>]*>/i', $html, $tags)) {
+            foreach ($tags[0] as $tag) {
+                $type = mb_strtolower(trim((string) $this->htmlAttribute($tag, 'type')));
+                $value = $this->htmlAttribute($tag, 'href')
+                    ?? $this->htmlAttribute($tag, 'src')
+                    ?? $this->htmlAttribute($tag, 'data');
+
+                if ($value === null) {
+                    continue;
+                }
+
+                $value = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+                if (str_contains($value, 'file=')) {
+                    $query = parse_url($value, PHP_URL_QUERY);
+
+                    if (is_string($query)) {
+                        parse_str($query, $parameters);
+
+                        if (isset($parameters['file']) && is_string($parameters['file'])) {
+                            $candidates[] = $parameters['file'];
+                        }
+                    }
+                }
+
+                if ($type === 'application/pdf' || $this->looksLikePdfUrl($value)) {
+                    $candidates[] = $value;
+                }
+            }
+        }
+
+        foreach ($candidates as $candidate) {
+            $url = $this->absoluteUrl($candidate, $baseUrl);
+
+            if ($url !== null && $url !== $baseUrl) {
+                return $url;
+            }
+        }
+
+        return null;
+    }
+
+    private function looksLikePdfUrl(string $url): bool
+    {
+        $path = parse_url($url, PHP_URL_PATH);
+
+        if (is_string($path) && str_ends_with(mb_strtolower($path), '.pdf')) {
+            return true;
+        }
+
+        return preg_match('~/article/download/~i', $url) === 1;
+    }
+
+    private function absoluteUrl(string $url, string $baseUrl): ?string
+    {
+        $url = trim(html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+
+        if ($url === '' || str_starts_with($url, '#') || str_starts_with($url, 'data:')) {
+            return null;
+        }
+
+        if (preg_match('~^https?://~i', $url) === 1) {
+            return $url;
+        }
+
+        $scheme = parse_url($url, PHP_URL_SCHEME);
+
+        if (is_string($scheme) && ! in_array(mb_strtolower($scheme), ['http', 'https'], true)) {
+            return null;
+        }
+
+        $base = parse_url($baseUrl);
+
+        if (! is_array($base) || empty($base['scheme']) || empty($base['host'])) {
+            return null;
+        }
+
+        $origin = $base['scheme'].'://'.$base['host'].(isset($base['port']) ? ':'.$base['port'] : '');
+
+        if (str_starts_with($url, '//')) {
+            return $base['scheme'].':'.$url;
+        }
+
+        if (str_starts_with($url, '/')) {
+            return $origin.$url;
+        }
+
+        $basePath = $base['path'] ?? '/';
+        $directory = substr($basePath, 0, (int) strrpos($basePath, '/') + 1);
+
+        if ($directory === '') {
+            $directory = '/';
+        }
+
+        $parts = parse_url($directory.$url);
+        $path = $parts['path'] ?? '/';
+        $segments = [];
+
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+
+            if ($segment === '..') {
+                array_pop($segments);
+
+                continue;
+            }
+
+            $segments[] = $segment;
+        }
+
+        $resolved = $origin.'/'.implode('/', $segments);
+
+        if (isset($parts['query'])) {
+            $resolved .= '?'.$parts['query'];
+        }
+
+        if (isset($parts['fragment'])) {
+            $resolved .= '#'.$parts['fragment'];
+        }
+
+        return $resolved;
     }
 
     private function directDownloadUrl(string $url): string
