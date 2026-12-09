@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Smalot\PdfParser\Parser;
 
 class DoiLookupService
 {
@@ -11,7 +12,9 @@ class DoiLookupService
 
     private const OPENALEX_URL = 'https://api.openalex.org/works';
 
-    private const DOI_PATTERN = '~(10\.\d{4,9}/[^\s<>"\']+)~i';
+    private const DOI_PATTERN = '~(10\.\d{4,9}/[^\s<>"\'&?#]+)~i';
+
+    private const MAX_PDF_BYTES = 20 * 1024 * 1024;
 
     private const MIN_TITLE_LENGTH = 15;
 
@@ -56,12 +59,14 @@ class DoiLookupService
             return null;
         }
 
+        $value = $this->directDownloadUrl($value);
+
         try {
             $response = Http::withHeaders([
                 'User-Agent' => 'akreditasi-pbl/1.0 (mailto:admin@polines.ac.id)',
-                'Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                'Accept' => 'text/html,application/xhtml+xml,application/pdf,application/xml;q=0.9,*/*;q=0.8',
             ])
-                ->timeout(15)
+                ->timeout(20)
                 ->retry(2, 500, throw: false)
                 ->get($value);
         } catch (\Throwable) {
@@ -72,7 +77,14 @@ class DoiLookupService
             return null;
         }
 
-        return $this->extractDoiFromHtml($response->body());
+        $body = $response->body();
+        $contentType = mb_strtolower((string) $response->header('Content-Type'));
+
+        if ($this->looksLikePdf($value, $contentType, $body)) {
+            return $this->extractDoiFromPdf($body);
+        }
+
+        return $this->extractDoiFromHtml($body);
     }
 
     /**
@@ -275,6 +287,122 @@ class DoiLookupService
         return $this->extractDoi($html);
     }
 
+    private function directDownloadUrl(string $url): string
+    {
+        if (preg_match('~^https?://drive\.google\.com/file/d/([^/?#]+)~i', $url, $matches) === 1) {
+            return 'https://drive.google.com/uc?export=download&id='.$matches[1];
+        }
+
+        if (preg_match('~^https?://drive\.google\.com/open\?(?:[^#]*&)?id=([^&#]+)~i', $url, $matches) === 1) {
+            return 'https://drive.google.com/uc?export=download&id='.$matches[1];
+        }
+
+        return $url;
+    }
+
+    private function looksLikePdf(string $url, string $contentType, string $body): bool
+    {
+        if (str_contains($contentType, 'pdf')) {
+            return true;
+        }
+
+        $trimmed = ltrim($body);
+
+        if (str_starts_with($trimmed, '%PDF')) {
+            return true;
+        }
+
+        if (str_starts_with($trimmed, '<')) {
+            return false;
+        }
+
+        $path = parse_url($url, PHP_URL_PATH);
+
+        return is_string($path) && str_ends_with(mb_strtolower($path), '.pdf');
+    }
+
+    /**
+     * Ambil DOI dari PDF: metadata, header halaman pertama, atau DOI tunggal yang juga ada di halaman pertama.
+     */
+    private function extractDoiFromPdf(string $content): ?string
+    {
+        if ($content === '' || strlen($content) > self::MAX_PDF_BYTES) {
+            return null;
+        }
+
+        try {
+            $document = (new Parser)->parseContent($content);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        try {
+            $details = $document->getDetails();
+        } catch (\Throwable) {
+            $details = [];
+        }
+
+        foreach (['Subject', 'Keywords', 'Title', 'doi', 'DOI'] as $key) {
+            $value = $details[$key] ?? null;
+
+            if (is_array($value)) {
+                $value = implode(' ', array_filter($value, 'is_string'));
+            }
+
+            if (is_string($value) && ($doi = $this->extractDoi($value)) !== null) {
+                return $doi;
+            }
+        }
+
+        try {
+            $pages = $document->getPages();
+            $firstPageText = isset($pages[0]) ? $pages[0]->getText() : '';
+        } catch (\Throwable) {
+            $firstPageText = '';
+        }
+
+        if (($doi = $this->extractDoi(mb_substr($firstPageText, 0, 2000))) !== null) {
+            return $doi;
+        }
+
+        try {
+            $allText = $document->getText();
+        } catch (\Throwable) {
+            $allText = $firstPageText;
+        }
+
+        $firstPageDois = $this->collectDois($firstPageText);
+        $allDois = $this->collectDois($allText);
+
+        if (count($allDois) === 1 && count($firstPageDois) === 1) {
+            return $firstPageDois[0];
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function collectDois(string $text): array
+    {
+        if (preg_match_all(self::DOI_PATTERN, $text, $matches) === false) {
+            return [];
+        }
+
+        $dois = [];
+
+        foreach ($matches[1] as $raw) {
+            $doi = $this->trimDoi($raw);
+
+            if ($doi !== '') {
+                $dois[mb_strtolower($doi)] = $doi;
+            }
+        }
+
+        return array_values($dois);
+    }
+
     private function htmlAttribute(string $tag, string $attribute): ?string
     {
         $attributeName = preg_quote($attribute, '~');
@@ -308,7 +436,7 @@ class DoiLookupService
 
     private function trimDoi(string $doi): string
     {
-        $doi = rtrim($doi, " \t\r\n.,;");
+        $doi = rtrim($doi, " \t\r\n.,;&?#");
 
         foreach ([')' => '(', ']' => '[', '}' => '{'] as $closing => $opening) {
             if (str_ends_with($doi, $closing) && ! str_contains($doi, $opening)) {

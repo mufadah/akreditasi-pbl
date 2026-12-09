@@ -3,7 +3,9 @@
 use App\Models\Dosen;
 use App\Models\JenisLuaran;
 use App\Models\Luaran;
+use App\Services\DoiLookupService;
 use Database\Seeders\DatabaseSeeder;
+use Dompdf\Dompdf;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 
@@ -268,3 +270,111 @@ test('enrich doi verify only clears stored doi that no longer resolve', function
 
     expect($luaran->fresh()->doi)->toBeNull();
 });
+
+test('enrich doi reads doi from a linked pdf', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Evaluasi Kinerja Jaringan Serat Optik Pada Sistem Monitoring',
+        'tahun_terbit' => 2024,
+        'tautan_jurnal' => 'https://journal.example/files/42',
+    ]);
+
+    $pdf = doiTestPdf(
+        '<p>Evaluasi Kinerja Jaringan Serat Optik Pada Sistem Monitoring</p>'
+        .'<p>DOI: 10.1234/jurnal.dari.pdf</p>'
+    );
+
+    Http::fake([
+        'https://journal.example/*' => Http::response($pdf, 200, ['Content-Type' => 'application/pdf']),
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
+    ]);
+
+    $this->artisan('luaran:enrich-doi')
+        ->expectsOutputToContain('DOI ditemukan: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBe('10.1234/jurnal.dari.pdf');
+});
+
+test('enrich doi ignores reference dois inside a linked pdf', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Analisis Kinerja Jaringan Tanpa Doi Pada Halaman Pertama',
+        'tahun_terbit' => 2024,
+        'tautan_jurnal' => 'https://journal.example/files/43.pdf',
+    ]);
+
+    $pdf = doiTestPdf(
+        '<p>Artikel ini tidak mencantumkan doi pada halaman pertama.</p>'
+        .'<div style="page-break-before: always;"></div>'
+        .'<p>Daftar Pustaka</p>'
+        .'<p>10.1111/referensi.satu</p>'
+        .'<p>10.2222/referensi.dua</p>'
+    );
+
+    Http::fake([
+        'https://journal.example/*' => Http::response($pdf, 200, ['Content-Type' => 'application/octet-stream']),
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
+    ]);
+
+    $this->artisan('luaran:enrich-doi --after-id='.($luaran->id_luaran - 1))
+        ->expectsOutputToContain('DOI tidak ditemukan: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBeNull();
+});
+
+test('enrich doi ignores a single reference doi on a later page', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Artikel Tanpa Doi Dengan Satu Referensi Berdoi',
+        'tahun_terbit' => 2024,
+        'tautan_jurnal' => 'https://journal.example/files/44.pdf',
+    ]);
+
+    $pdf = doiTestPdf(
+        '<p>Halaman pertama tanpa doi sama sekali.</p>'
+        .'<div style="page-break-before: always;"></div>'
+        .'<p>Daftar Pustaka</p>'
+        .'<p>10.1111/referensi.tunggal</p>'
+    );
+
+    Http::fake([
+        'https://journal.example/*' => Http::response($pdf, 200, ['Content-Type' => 'application/pdf']),
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
+    ]);
+
+    $this->artisan('luaran:enrich-doi --after-id='.($luaran->id_luaran - 1))
+        ->expectsOutputToContain('DOI tidak ditemukan: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBeNull();
+});
+
+test('doi lookup trims url query parameters from a doi embedded in a link', function () {
+    $service = app(DoiLookupService::class);
+
+    expect($service->findDoiInUrl('https://example.com/file?id=10.1234/artikel.satu&type=printable'))
+        ->toBe('10.1234/artikel.satu');
+});
+
+function doiTestPdf(string $body): string
+{
+    $dompdf = new Dompdf;
+    $dompdf->loadHtml('<html><body style="font-family: sans-serif; font-size: 12px;">'.$body.'</body></html>');
+    $dompdf->render();
+
+    return $dompdf->output();
+}
