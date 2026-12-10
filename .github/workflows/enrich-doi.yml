@@ -2,8 +2,8 @@ name: Enrich DOI otomatis
 
 on:
   schedule:
-    # Setiap Senin pukul 02:00 WIB (Minggu 19:00 UTC).
-    - cron: '0 19 * * 0'
+    # Setiap hari pukul 02:00 WIB (19:00 UTC).
+    - cron: '0 19 * * *'
   workflow_dispatch:
 
 permissions:

@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\Http;
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
+    Http::preventStrayRequests();
+
     $this->seed(DatabaseSeeder::class);
 
     $this->dosen = Dosen::create([
@@ -240,6 +242,7 @@ test('enrich doi rejects a doi that is not registered at doi.org', function () {
                 ]],
             ],
         ]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
         'doi.org/api/handles/*' => Http::response([], 404),
     ]);
 
@@ -532,6 +535,76 @@ test('trust source saves an unregistered doi printed on a pdf first page', funct
         ->assertSuccessful();
 
     expect($luaran->fresh()->doi)->toBe('10.9999/pdf.belum.terdaftar');
+});
+
+test('wayback fallback saves a doi when the journal page blocks access', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Pendeteksian dan Pengenalan Wajah Pada Foto Secara Real Time',
+        'tahun_terbit' => 2020,
+        'tautan_jurnal' => 'https://journal.example/articles/1847',
+    ]);
+
+    Http::fake([
+        'https://web.archive.org/*' => Http::response(
+            '<html><head><meta name="citation_doi" content="10.32497/jtet.v9i1.1847"></head></html>',
+        ),
+        'https://journal.example/*' => Http::response('Forbidden', 403),
+        'archive.org/wayback/available*' => Http::response([
+            'archived_snapshots' => [
+                'closest' => [
+                    'available' => true,
+                    'url' => 'https://web.archive.org/web/20241115194134/https://journal.example/articles/1847',
+                ],
+            ],
+        ]),
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response([], 404),
+    ]);
+
+    $this->artisan('luaran:enrich-doi --trust-source --after-id='.($luaran->id_luaran - 1))
+        ->expectsOutputToContain('DOI belum terdaftar (disimpan dari sumber): 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBe('10.32497/jtet.v9i1.1847');
+});
+
+test('wayback fallback ignores a doi taken from a generic link in the snapshot', function () {
+    $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Jurnal%')->firstOrFail();
+    $luaran = Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $jenis->id_jenis_luaran,
+        'nama_jurnal' => 'Pendeteksian dan Pengenalan Wajah Pada Foto Secara Real Time',
+        'tahun_terbit' => 2020,
+        'tautan_jurnal' => 'https://journal.example/articles/1848',
+    ]);
+
+    Http::fake([
+        'https://web.archive.org/*' => Http::response(
+            '<html><body><a href="https://doi.org/10.9999/referensi.belum.terdaftar">Referensi</a></body></html>',
+        ),
+        'https://journal.example/*' => Http::response('Forbidden', 403),
+        'archive.org/wayback/available*' => Http::response([
+            'archived_snapshots' => [
+                'closest' => [
+                    'available' => true,
+                    'url' => 'https://web.archive.org/web/20241115194134/https://journal.example/articles/1848',
+                ],
+            ],
+        ]),
+        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
+        'api.openalex.org/*' => Http::response(['results' => []]),
+        'doi.org/api/handles/*' => Http::response([], 404),
+    ]);
+
+    $this->artisan('luaran:enrich-doi --trust-source --after-id='.($luaran->id_luaran - 1))
+        ->expectsOutputToContain('DOI tidak ditemukan: 1')
+        ->assertSuccessful();
+
+    expect($luaran->fresh()->doi)->toBeNull();
 });
 
 function doiTestPdf(string $body): string

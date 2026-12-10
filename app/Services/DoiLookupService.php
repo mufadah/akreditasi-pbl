@@ -70,6 +70,7 @@ class DoiLookupService
             return null;
         }
 
+        $pageUrl = $value;
         $value = $this->directDownloadUrl($value);
 
         try {
@@ -81,11 +82,11 @@ class DoiLookupService
                 ->retry(2, 500, throw: false)
                 ->get($value);
         } catch (\Throwable) {
-            return null;
+            return $this->findDoiInWayback($pageUrl);
         }
 
         if (! $response->successful()) {
-            return null;
+            return $this->findDoiInWayback($pageUrl);
         }
 
         $body = $response->body();
@@ -104,6 +105,70 @@ class DoiLookupService
         }
 
         return null;
+    }
+
+    /**
+     * Cadangan saat halaman jurnal menolak akses: baca salinan arsip Wayback Machine.
+     *
+     * @return array{doi: string, trusted: bool}|null
+     */
+    private function findDoiInWayback(string $url): ?array
+    {
+        try {
+            $availability = Http::withHeaders([
+                'User-Agent' => 'akreditasi-pbl/1.0 (mailto:admin@polines.ac.id)',
+                'Accept' => 'application/json',
+            ])
+                ->timeout(10)
+                ->retry(1, 500, throw: false)
+                ->get('https://archive.org/wayback/available', ['url' => $url]);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        if (! $availability->successful()) {
+            return null;
+        }
+
+        $snapshot = $availability->json('archived_snapshots.closest');
+
+        if (! is_array($snapshot) || ($snapshot['available'] ?? false) !== true) {
+            return null;
+        }
+
+        $snapshotUrl = $snapshot['url'] ?? null;
+
+        if (! is_string($snapshotUrl) || filter_var($snapshotUrl, FILTER_VALIDATE_URL) === false) {
+            return null;
+        }
+
+        try {
+            $response = Http::withHeaders([
+                'User-Agent' => 'akreditasi-pbl/1.0 (mailto:admin@polines.ac.id)',
+                'Accept' => 'text/html,application/xhtml+xml,application/pdf,application/xml;q=0.9,*/*;q=0.8',
+            ])
+                ->timeout(20)
+                ->retry(2, 500, throw: false)
+                ->get($snapshotUrl);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        if (! $response->successful()) {
+            return null;
+        }
+
+        $body = $response->body();
+        $contentType = mb_strtolower((string) $response->header('Content-Type'));
+
+        if ($this->looksLikePdf($snapshotUrl, $contentType, $body)) {
+            return $this->extractDoiFromPdfEvidence($body);
+        }
+
+        $evidence = $this->extractDoiFromHtmlEvidence($body);
+
+        // Hanya DOI yang tercetak di metadata halaman arsip yang dianggap tepercaya.
+        return $evidence !== null && $evidence['trusted'] ? $evidence : null;
     }
 
     /**
