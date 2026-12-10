@@ -1,4 +1,4 @@
-name: Enrich DOI otomatis
+name: Sinkronisasi luaran dan DOI otomatis
 
 on:
   schedule:
@@ -9,16 +9,33 @@ on:
 permissions:
   contents: read
 
+# Kelompok yang sama dengan deploy agar sinkronisasi tidak berjalan
+# saat kode produksi sedang di-reset.
 concurrency:
-  group: enrich-doi-production
+  group: deploy-tridharma-production
   cancel-in-progress: false
 
 jobs:
   enrich:
     runs-on: self-hosted
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
+      - name: Sinkronisasi publikasi terbaru dari PDA
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          php artisan pda:sync-publikasi \
+            --pages=50 \
+            --compact \
+            --no-browser \
+            --no-doi \
+            --no-interaction \
+            || echo "Sinkronisasi PDA dilewati: portal menolak akses, data lama tetap dipakai."
+
       - name: Isi DOI yang masih kosong
         shell: bash
         run: |
