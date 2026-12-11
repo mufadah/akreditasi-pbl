@@ -21,7 +21,7 @@ jobs:
           echo "== kondisi awal =="
           whoami
           hostname
-          date -u +%Y-%m-%dT%H:%M:%SZ
+          date -u
           crontab -l || true
           systemctl is-active cron || true
 
@@ -29,24 +29,23 @@ jobs:
           rm -rf "${CHECK_DIR}"
           mkdir -p "${CHECK_DIR}"
 
-          echo "== pasang penanda uji =="
+          echo "== pasang penanda uji tanpa karakter persen =="
           (
             crontab -l 2>/dev/null | grep -v 'cron-check' || true
-            echo "* * * * * date -u +%Y-%m-%dT%H:%M:%SZ >> ${CHECK_DIR}/heartbeat.log 2>&1"
+            echo "* * * * * date -u >> ${CHECK_DIR}/heartbeat.log 2>&1"
+            echo "* * * * * cd /var/www/api-tridharma && /usr/bin/php artisan schedule:run >> ${CHECK_DIR}/schedule.log 2>&1"
           ) | crontab -
 
           crontab -l
 
-          echo "== tunggu 210 detik =="
-          sleep 210
+          echo "== tunggu 200 detik =="
+          sleep 200
 
-          echo "== isi penanda =="
-          if [ -s "${CHECK_DIR}/heartbeat.log" ]; then
-            cat "${CHECK_DIR}/heartbeat.log"
-            echo "CRON_BERJALAN"
-          else
-            echo "CRON_TIDAK_BERJALAN"
-          fi
+          echo "== heartbeat =="
+          cat "${CHECK_DIR}/heartbeat.log" 2>/dev/null || echo "HEARTBEAT_KOSONG"
+
+          echo "== schedule log =="
+          cat "${CHECK_DIR}/schedule.log" 2>/dev/null || echo "SCHEDULE_LOG_KOSONG"
 
           echo "== bersihkan =="
           crontab -l | grep -v 'cron-check' | crontab -
