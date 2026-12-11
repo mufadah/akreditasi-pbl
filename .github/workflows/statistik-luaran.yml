@@ -25,7 +25,31 @@ jobs:
             ->groupBy("jenis")
             ->orderByDesc("total")
             ->get();
+          echo "== RINGKASAN JENIS ==".PHP_EOL;
           foreach ($rows as $r) {
             echo str_pad((string) $r->jenis, 48)." total=".$r->total." tanpa_doi=".$r->tanpa_doi.PHP_EOL;
           }
+
+          echo "== BUKU ==".PHP_EOL;
+          $books = App\Models\Luaran::query()
+            ->whereHas("jenisLuaran", function ($q) { $q->where("nama_jenis_luaran", "like", "%Buku%"); })
+            ->orderBy("id_luaran")
+            ->get(["id_luaran", "judul_buku", "isbn", "tautan_buku", "tahun_terbit"]);
+          foreach ($books as $b) {
+            echo "id=".$b->id_luaran." isbn=".($b->isbn ?: "-")." link=".($b->tautan_buku ?: "-")." | ".mb_substr((string) $b->judul_buku, 0, 60).PHP_EOL;
+          }
+
+          echo "== ARTIKEL/PROSIDING TANPA DOI ==".PHP_EOL;
+          $missing = App\Models\Luaran::query()
+            ->where(function ($q) { $q->whereNull("doi")->orWhere("doi", ""); })
+            ->where(function ($q) { $q->whereNull("doi_prosiding")->orWhere("doi_prosiding", ""); })
+            ->whereHas("jenisLuaran", function ($q) { $q->where("nama_jenis_luaran", "not like", "%Buku%"); })
+            ->get();
+          $withLink = 0;
+          $withoutLink = 0;
+          foreach ($missing as $m) {
+            $link = $m->tautan_jurnal ?: $m->tautan_seminar ?: $m->tautan_prosiding ?: "";
+            if ($link !== "") { $withLink++; } else { $withoutLink++; }
+          }
+          echo "total=".$missing->count()." punya_tautan=".$withLink." tanpa_tautan=".$withoutLink.PHP_EOL;
           '
