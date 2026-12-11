@@ -11,71 +11,44 @@ jobs:
     runs-on: self-hosted
 
     steps:
-      - name: Cek jadwal Laravel dan bukti scheduler berjalan
+      - name: Uji cron scheduler Laravel
         shell: bash
         run: |
           set -Eeuo pipefail
 
           cd /var/www/api-tridharma
 
-          echo "== schedule:list =="
-          php artisan schedule:list
-
-          echo "== snapshot terakhir =="
-          php artisan tinker --execute='$t = App\Models\StatistikSnapshot::query()->max("tanggal"); echo $t ?: "kosong";'
-          echo
-
-          echo "== crontab user runner =="
-          crontab -l || echo "crontab tidak tersedia untuk user ini"
-
-          echo "== status cron =="
-          systemctl is-active cron 2>/dev/null || systemctl is-active crond 2>/dev/null || echo "cron tidak aktif"
-
-          echo "== log cron 3 menit terakhir =="
-          journalctl -u cron --since "3 minutes ago" --no-pager 2>/dev/null | tail -20 || true
-
-          echo "== schedule:run manual =="
-          php artisan schedule:run
-
-          echo "== lingkungan runner =="
+          echo "== kondisi awal =="
           whoami
           hostname
-          pwd
-          ls -la /.dockerenv 2>/dev/null && echo "dalam Docker" || echo "bukan Docker"
-          cat /proc/1/cgroup | head -5
+          date -u +%Y-%m-%dT%H:%M:%SZ
+          crontab -l || true
+          systemctl is-active cron || true
 
-          echo "== proses cron =="
-          ps -ef | grep -E '[c]ron' || true
+          CHECK_DIR="$HOME/cron-check"
+          rm -rf "${CHECK_DIR}"
+          mkdir -p "${CHECK_DIR}"
 
-          echo "== crontab path dan spool =="
-          command -v crontab
-          ls -la /var/spool/cron/crontabs/ 2>&1 | head -20 || true
-          ls -la /var/spool/cron/ 2>&1 | head -20 || true
+          echo "== pasang penanda uji =="
+          (
+            crontab -l 2>/dev/null | grep -v 'cron-check' || true
+            echo "* * * * * date -u +%Y-%m-%dT%H:%M:%SZ >> ${CHECK_DIR}/heartbeat.log 2>&1"
+          ) | crontab -
 
-          echo "== file crontab deploy =="
-          stat -c '%U %G %a %s %y %n' /var/spool/cron/crontabs/deploy 2>&1 || true
-          cat /var/spool/cron/crontabs/deploy 2>&1 || true
-          passwd -S 2>&1 || true
-          ps -o pid,stat,etime,cmd -p 87 2>&1 || true
-          grep -v '^#' /etc/pam.d/cron 2>/dev/null | grep -v '^$' || true
+          crontab -l
 
-          echo "== cron allow/deny =="
-          cat /etc/cron.allow 2>/dev/null || echo "no cron.allow"
-          cat /etc/cron.deny 2>/dev/null || echo "no cron.deny"
+          echo "== tunggu 210 detik =="
+          sleep 210
 
-          echo "== syslog CRON =="
-          grep CRON /var/log/syslog 2>/dev/null | tail -10 || echo "syslog tidak terbaca"
+          echo "== isi penanda =="
+          if [ -s "${CHECK_DIR}/heartbeat.log" ]; then
+            cat "${CHECK_DIR}/heartbeat.log"
+            echo "CRON_BERJALAN"
+          else
+            echo "CRON_TIDAK_BERJALAN"
+          fi
 
-          echo "== status cron =="
-          systemctl status cron --no-pager 2>&1 | head -20 || true
-
-          echo "== sudo =="
-          sudo -n true 2>&1 && echo "sudo tanpa password" || echo "tanpa sudo"
-
-          echo "== uji cron 1 menit =="
-          (crontab -l 2>/dev/null; echo "* * * * * date -u +%Y-%m-%dT%H:%M:%SZ >> /tmp/laravel-cron-check.log") | crontab -
-          rm -f /tmp/laravel-cron-check.log
-          sleep 75
-          cat /tmp/laravel-cron-check.log || echo "cron tidak menulis penanda"
-          crontab -l | grep -v 'laravel-cron-check' | crontab -
-          rm -f /tmp/laravel-cron-check.log
+          echo "== bersihkan =="
+          crontab -l | grep -v 'cron-check' | crontab -
+          rm -rf "${CHECK_DIR}"
+          crontab -l
