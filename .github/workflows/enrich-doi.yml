@@ -1,9 +1,9 @@
 name: Sinkronisasi luaran dan DOI otomatis
 
 on:
-  schedule:
-    # Setiap hari pukul 02:00 WIB (19:00 UTC).
-    - cron: '0 19 * * *'
+  # Jadwal harian dijalankan oleh cron server (routes/console.php):
+  # 02:00 WIB pda:sync-publikasi, 02:30 WIB luaran:enrich-doi.
+  # Workflow ini hanya untuk menjalankan ulang secara manual.
   workflow_dispatch:
 
 permissions:
