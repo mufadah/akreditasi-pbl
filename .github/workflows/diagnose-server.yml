@@ -37,6 +37,34 @@ jobs:
           echo "== schedule:run manual =="
           php artisan schedule:run
 
+          echo "== lingkungan runner =="
+          whoami
+          hostname
+          pwd
+          ls -la /.dockerenv 2>/dev/null && echo "dalam Docker" || echo "bukan Docker"
+          cat /proc/1/cgroup | head -5
+
+          echo "== proses cron =="
+          ps -ef | grep -E '[c]ron' || true
+
+          echo "== crontab path dan spool =="
+          command -v crontab
+          ls -la /var/spool/cron/crontabs/ 2>&1 | head -20 || true
+          ls -la /var/spool/cron/ 2>&1 | head -20 || true
+
+          echo "== cron allow/deny =="
+          cat /etc/cron.allow 2>/dev/null || echo "no cron.allow"
+          cat /etc/cron.deny 2>/dev/null || echo "no cron.deny"
+
+          echo "== syslog CRON =="
+          grep CRON /var/log/syslog 2>/dev/null | tail -10 || echo "syslog tidak terbaca"
+
+          echo "== status cron =="
+          systemctl status cron --no-pager 2>&1 | head -20 || true
+
+          echo "== sudo =="
+          sudo -n true 2>&1 && echo "sudo tanpa password" || echo "tanpa sudo"
+
           echo "== uji cron 1 menit =="
           (crontab -l 2>/dev/null; echo "* * * * * date -u +%Y-%m-%dT%H:%M:%SZ >> /tmp/laravel-cron-check.log") | crontab -
           rm -f /tmp/laravel-cron-check.log
