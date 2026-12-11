@@ -52,6 +52,13 @@ jobs:
           ls -la /var/spool/cron/crontabs/ 2>&1 | head -20 || true
           ls -la /var/spool/cron/ 2>&1 | head -20 || true
 
+          echo "== file crontab deploy =="
+          stat -c '%U %G %a %s %y %n' /var/spool/cron/crontabs/deploy 2>&1 || true
+          cat /var/spool/cron/crontabs/deploy 2>&1 || true
+          passwd -S 2>&1 || true
+          ps -o pid,stat,etime,cmd -p 87 2>&1 || true
+          grep -v '^#' /etc/pam.d/cron 2>/dev/null | grep -v '^$' || true
+
           echo "== cron allow/deny =="
           cat /etc/cron.allow 2>/dev/null || echo "no cron.allow"
           cat /etc/cron.deny 2>/dev/null || echo "no cron.deny"
