@@ -98,7 +98,6 @@ class LuaranEnrichDoiCommand extends Command
                 continue;
             }
 
-            $perKategori[$kategori]++;
             $title = $this->titleForDoi($luaran, $kategori);
             $storedTautanUrls = $this->storedTautanUrls($luaran, $kategori);
 
@@ -107,6 +106,8 @@ class LuaranEnrichDoiCommand extends Command
 
                 continue;
             }
+
+            $perKategori[$kategori]++;
 
             if ($title === '' && $storedTautanUrls === []) {
                 $skipped++;

@@ -113,7 +113,7 @@ class SyncPdaPublikasiCommand extends Command
         $this->info("Publikasi sudah ada: {$result['already_exists']}");
 
         $byType = $result['by_type'] ?? [];
-        $this->info('Rincian jenis: Artikel '.($byType['journal'] ?? 0).', Buku '.($byType['book'] ?? 0).', Prosiding '.($byType['proceedings'] ?? 0));
+        $this->info('Rincian jenis: Artikel '.($byType['journal'] ?? 0).', Buku '.($byType['book'] ?? 0).', Prosiding '.($byType['proceedings'] ?? 0).' (termasuk yang sudah ada)');
 
         $this->info("Publikasi dilewati: {$result['skipped']}");
 
