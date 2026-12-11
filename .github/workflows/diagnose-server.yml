@@ -36,3 +36,11 @@ jobs:
 
           echo "== schedule:run manual =="
           php artisan schedule:run
+
+          echo "== uji cron 1 menit =="
+          (crontab -l 2>/dev/null; echo "* * * * * date -u +%Y-%m-%dT%H:%M:%SZ >> /tmp/laravel-cron-check.log") | crontab -
+          rm -f /tmp/laravel-cron-check.log
+          sleep 75
+          cat /tmp/laravel-cron-check.log || echo "cron tidak menulis penanda"
+          crontab -l | grep -v 'laravel-cron-check' | crontab -
+          rm -f /tmp/laravel-cron-check.log
