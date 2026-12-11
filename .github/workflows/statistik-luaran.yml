@@ -1,0 +1,31 @@
+name: Statistik jenis luaran
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cek:
+    runs-on: self-hosted
+
+    steps:
+      - name: Hitung luaran per jenis
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          php artisan tinker --execute='
+          $rows = App\Models\Luaran::query()
+            ->leftJoin("jenis_luaran", "luaran.id_jenis_luaran", "=", "jenis_luaran.id_jenis_luaran")
+            ->selectRaw("COALESCE(jenis_luaran.nama_jenis_luaran, \"Lainnya\") as jenis, COUNT(*) as total, SUM(CASE WHEN (luaran.doi IS NULL OR luaran.doi = \"\") AND (luaran.doi_prosiding IS NULL OR luaran.doi_prosiding = \"\") THEN 1 ELSE 0 END) as tanpa_doi")
+            ->groupBy("jenis")
+            ->orderByDesc("total")
+            ->get();
+          foreach ($rows as $r) {
+            echo str_pad((string) $r->jenis, 48)." total=".$r->total." tanpa_doi=".$r->tanpa_doi.PHP_EOL;
+          }
+          '
