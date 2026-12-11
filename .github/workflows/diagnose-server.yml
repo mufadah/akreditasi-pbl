@@ -1,0 +1,29 @@
+name: Diagnosa server
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cek:
+    runs-on: self-hosted
+
+    steps:
+      - name: Cek jadwal Laravel dan bukti scheduler berjalan
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          echo "== schedule:list =="
+          php artisan schedule:list
+
+          echo "== snapshot terakhir =="
+          php artisan tinker --execute='$t = App\Models\StatistikSnapshot::query()->max("tanggal"); echo $t ?: "kosong";'
+          echo
+
+          echo "== crontab user runner =="
+          crontab -l || echo "crontab tidak tersedia untuk user ini"

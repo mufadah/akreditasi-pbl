@@ -17,6 +17,17 @@ Schedule::command('pda:sync-dosen')->timezone('Asia/Jakarta')->yearlyOn(8, 1, '0
 // Impor publikasi berkala pukul 03:00 WIB.
 Schedule::command('pda:sync-publikasi --pages=5')->timezone('Asia/Jakarta')->twiceMonthly(1, 15, '03:00');
 
+// Scraping publikasi terbaru dan pengisian DOI otomatis setiap hari pukul 02:00 WIB.
+Schedule::command('pda:sync-publikasi --pages=50 --compact --no-browser --no-doi')
+    ->timezone('Asia/Jakarta')
+    ->dailyAt('02:00')
+    ->withoutOverlapping(120);
+
+Schedule::command('luaran:enrich-doi --trust-source --ringkas')
+    ->timezone('Asia/Jakarta')
+    ->dailyAt('02:30')
+    ->withoutOverlapping(120);
+
 // 2. Sinkronisasi Publikasi PDA: 3 bulan sekali (Januari, April, Juli, Oktober) pukul 03:00 WIB
 Schedule::command('pda:sync-publikasi --pages=50')->timezone('Asia/Jakarta')->cron('0 3 1 1,4,7,10 *');
 
