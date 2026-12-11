@@ -27,3 +27,12 @@ jobs:
 
           echo "== crontab user runner =="
           crontab -l || echo "crontab tidak tersedia untuk user ini"
+
+          echo "== status cron =="
+          systemctl is-active cron 2>/dev/null || systemctl is-active crond 2>/dev/null || echo "cron tidak aktif"
+
+          echo "== log cron 3 menit terakhir =="
+          journalctl -u cron --since "3 minutes ago" --no-pager 2>/dev/null | tail -20 || true
+
+          echo "== schedule:run manual =="
+          php artisan schedule:run

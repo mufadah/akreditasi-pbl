@@ -150,6 +150,25 @@ jobs:
           php artisan pda:sync-publikasi --pages=50 --no-interaction \
             || echo "PDA sync skipped: portal PDA menolak akses dari runner ini. Data publikasi existing tidak diubah."
 
+      - name: Ensure Laravel scheduler is active
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          PHP_BIN="$(command -v php)"
+          CRON_LINE="* * * * * cd /var/www/api-tridharma && ${PHP_BIN} artisan schedule:run >> /dev/null 2>&1"
+
+          if crontab -l 2>/dev/null | grep -Fq "artisan schedule:run"; then
+            echo "Cron scheduler Laravel sudah terpasang."
+          else
+            (crontab -l 2>/dev/null || true; echo "${CRON_LINE}") | crontab -
+            echo "Cron scheduler Laravel ditambahkan untuk user $(whoami)."
+          fi
+
+          crontab -l | grep "artisan schedule:run"
+
       - name: Generating Swagger API documentation...
         shell: bash
         run: |
