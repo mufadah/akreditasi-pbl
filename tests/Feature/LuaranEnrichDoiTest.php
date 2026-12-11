@@ -106,7 +106,7 @@ test('enrich doi reads doi from linked journal page metadata', function () {
     expect($luaran->fresh()->doi)->toBe('10.1234/jurnal.dari.halaman');
 });
 
-test('enrich doi reads doi from linked book page', function () {
+test('enrich doi skips books because books use isbn', function () {
     $jenis = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Buku%')->firstOrFail();
     $luaran = Luaran::create([
         'id_dosen' => $this->dosen->id_dosen,
@@ -120,16 +120,38 @@ test('enrich doi reads doi from linked book page', function () {
         'https://publisher.example/*' => Http::response(
             '<html><body><a href="https://doi.org/10.1234/buku.dari.halaman">DOI</a></body></html>',
         ),
-        'api.crossref.org/*' => Http::response(['message' => ['items' => []]]),
-        'api.openalex.org/*' => Http::response(['results' => []]),
-        'doi.org/api/handles/*' => Http::response(['responseCode' => 1]),
     ]);
 
-    $this->artisan('luaran:enrich-doi')
-        ->expectsOutputToContain('DOI ditemukan: 1')
+    $this->artisan('luaran:enrich-doi --after-id='.($luaran->id_luaran - 1))
+        ->expectsOutputToContain('Bukan target DOI: Buku 1')
         ->assertSuccessful();
 
-    expect($luaran->fresh()->doi)->toBe('10.1234/buku.dari.halaman');
+    expect($luaran->fresh()->doi)->toBeNull();
+
+    Http::assertNotSent(fn ($request): bool => str_contains($request->url(), 'publisher.example'));
+});
+
+test('enrich doi skips hki and product luaran', function () {
+    $hki = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%HKI%')->firstOrFail();
+    $produk = JenisLuaran::query()->where('nama_jenis_luaran', 'like', '%Produk%')->firstOrFail();
+    $lastId = (int) Luaran::query()->max('id_luaran');
+
+    Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $hki->id_jenis_luaran,
+        'judul_hak_cipta' => 'Aplikasi Monitoring Kualitas Air',
+        'tahun_terbit' => 2025,
+    ]);
+    Luaran::create([
+        'id_dosen' => $this->dosen->id_dosen,
+        'id_jenis_luaran' => $produk->id_jenis_luaran,
+        'nama_produk' => 'Prototipe Alat Pengering Gabah',
+        'tahun_terbit' => 2025,
+    ]);
+
+    $this->artisan('luaran:enrich-doi --after-id='.$lastId)
+        ->expectsOutputToContain('Bukan target DOI: Buku 0, HKI 1, Produk 1')
+        ->assertSuccessful();
 });
 
 test('enrich doi reads prosiding doi from linked page', function () {

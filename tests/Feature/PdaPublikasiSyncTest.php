@@ -83,6 +83,42 @@ test('pda publication sync imports matching lecturer publications and uses the r
         && $request->hasHeader('X-Requested-With', 'XMLHttpRequest'));
 });
 
+test('pda publication sync classifies a plain artikel type as a journal', function () {
+    $dosen = Dosen::create([
+        'id_jabatan' => 1,
+        'id_pendidikan' => 1,
+        'nama_dosen' => 'Dosen Artikel Test',
+        'nidn' => '0066778899',
+        'nuptk' => '198401012005011006',
+        'email' => 'artikel-test@polines.ac.id',
+        'status_dosen' => 'DTPS',
+    ]);
+
+    Http::fake(function (Request $request) use ($dosen) {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+        return Http::response([
+            'data' => [
+                'data' => (int) ($query['page'] ?? 0) === 1 ? [[
+                    'judul' => 'Artikel Tanpa Indeksasi',
+                    'jenis_publikasi' => 'Artikel',
+                    'tahun' => 2024,
+                    'authors' => [['nidn' => $dosen->nidn]],
+                ]] : [],
+            ],
+        ]);
+    });
+
+    $this->artisan('pda:sync-publikasi --pages=2 --no-doi')
+        ->expectsOutputToContain('Rincian jenis: Artikel 1, Buku 0, Prosiding 0')
+        ->assertSuccessful();
+
+    $luaran = Luaran::query()->where('nama_jurnal', 'Artikel Tanpa Indeksasi')->firstOrFail();
+
+    expect($luaran->id_dosen)->toBe($dosen->id_dosen)
+        ->and($luaran->jenisLuaran->nama_jenis_luaran)->toBe('Jurnal Nasional Terakreditasi');
+});
+
 test('pda publication sync matches authors by nidn and name and skips outsiders and duplicate titles', function () {
     $nidnDosen = Dosen::create([
         'id_jabatan' => 1,

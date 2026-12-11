@@ -80,12 +80,27 @@ class LuaranEnrichDoiCommand extends Command
         $unregistered = 0;
         $unregisteredSaved = 0;
         $skipped = 0;
+        $perKategori = ['artikel' => 0, 'prosiding' => 0];
+        $dilewatiKategori = ['buku' => 0, 'hki' => 0, 'produk' => 0];
 
         foreach ($candidates as $luaran) {
-            $isProsiding = str_contains(mb_strtolower((string) $luaran->jenisLuaran?->nama_jenis_luaran), 'prosiding');
-            $column = $isProsiding ? 'doi_prosiding' : 'doi';
-            $title = $this->titleForDoi($luaran, $isProsiding);
-            $storedTautanUrls = $this->storedTautanUrls($luaran);
+            $kategori = $this->categoryForDoi($luaran);
+            $column = match ($kategori) {
+                'prosiding' => 'doi_prosiding',
+                'artikel' => 'doi',
+                default => null,
+            };
+
+            if ($column === null) {
+                $dilewatiKategori[$kategori]++;
+                $skipped++;
+
+                continue;
+            }
+
+            $perKategori[$kategori]++;
+            $title = $this->titleForDoi($luaran, $kategori);
+            $storedTautanUrls = $this->storedTautanUrls($luaran, $kategori);
 
             if (! $force && filled($luaran->{$column})) {
                 $skipped++;
@@ -178,7 +193,12 @@ class LuaranEnrichDoiCommand extends Command
         $this->newLine();
 
         if ($quiet) {
-            $this->info("DOI terisi: {$found} dari {$candidates->count()} luaran.");
+            $this->info("DOI terisi: {$found} dari ".($perKategori['artikel'] + $perKategori['prosiding']).' artikel/prosiding.');
+
+            $dilewati = array_sum($dilewatiKategori);
+            if ($dilewati > 0) {
+                $this->info("Bukan target DOI: Buku {$dilewatiKategori['buku']}, HKI {$dilewatiKategori['hki']}, Produk {$dilewatiKategori['produk']}.");
+            }
 
             return self::SUCCESS;
         }
@@ -187,6 +207,12 @@ class LuaranEnrichDoiCommand extends Command
         $this->info("DOI ditemukan: {$found}");
         $this->info("DOI tidak ditemukan: {$notFound}");
         $this->info("DOI tidak terdaftar: {$unregistered}");
+        $this->info("Artikel: {$perKategori['artikel']}, Prosiding: {$perKategori['prosiding']}");
+
+        $dilewati = array_sum($dilewatiKategori);
+        if ($dilewati > 0) {
+            $this->info("Bukan target DOI: Buku {$dilewatiKategori['buku']}, HKI {$dilewatiKategori['hki']}, Produk {$dilewatiKategori['produk']}.");
+        }
 
         if ($unregisteredSaved > 0) {
             $this->info("DOI belum terdaftar (disimpan dari sumber): {$unregisteredSaved}");
@@ -197,11 +223,50 @@ class LuaranEnrichDoiCommand extends Command
         return self::SUCCESS;
     }
 
-    private function titleForDoi(Luaran $luaran, bool $isProsiding): string
+    private function categoryForDoi(Luaran $luaran): string
     {
-        $fields = $isProsiding
+        $jenis = mb_strtolower((string) ($luaran->jenisLuaran?->nama_jenis_luaran ?? ''));
+
+        if (str_contains($jenis, 'prosiding') || str_contains($jenis, 'seminar')) {
+            return 'prosiding';
+        }
+
+        if (str_contains($jenis, 'buku') || str_contains($jenis, 'monograf')) {
+            return 'buku';
+        }
+
+        if (str_contains($jenis, 'hki') || str_contains($jenis, 'hak cipta') || str_contains($jenis, 'paten') || str_contains($jenis, 'desain industri')) {
+            return 'hki';
+        }
+
+        if (str_contains($jenis, 'produk') || str_contains($jenis, 'prototipe')) {
+            return 'produk';
+        }
+
+        if (filled($luaran->nama_prosiding) || filled($luaran->nama_seminar)) {
+            return 'prosiding';
+        }
+
+        if (filled($luaran->judul_buku) || filled($luaran->isbn)) {
+            return 'buku';
+        }
+
+        if (filled($luaran->judul_hak_cipta)) {
+            return 'hki';
+        }
+
+        if (filled($luaran->nama_produk)) {
+            return 'produk';
+        }
+
+        return 'artikel';
+    }
+
+    private function titleForDoi(Luaran $luaran, string $kategori): string
+    {
+        $fields = $kategori === 'prosiding'
             ? ['nama_prosiding', 'nama_seminar']
-            : ['nama_jurnal', 'judul_buku', 'judul_hak_cipta', 'nama_produk', 'judul_publikasi'];
+            : ['nama_jurnal', 'judul_publikasi'];
 
         foreach ($fields as $field) {
             $value = $luaran->{$field} ?? null;
@@ -217,21 +282,15 @@ class LuaranEnrichDoiCommand extends Command
     /**
      * @return array<int, string>
      */
-    private function storedTautanUrls(Luaran $luaran): array
+    private function storedTautanUrls(Luaran $luaran, string $kategori): array
     {
         $urls = [];
 
-        foreach ([
-            'tautan_jurnal',
-            'tautan_buku',
-            'tautan_seminar',
-            'tautan_prosiding',
-            'tautan_hki',
-            'tautan_produk',
-            'tautan',
-            'url',
-            'link',
-        ] as $field) {
+        $fields = $kategori === 'prosiding'
+            ? ['tautan_seminar', 'tautan_prosiding', 'tautan', 'url', 'link']
+            : ['tautan_jurnal', 'tautan', 'url', 'link'];
+
+        foreach ($fields as $field) {
             $value = trim((string) ($luaran->{$field} ?? ''));
 
             if ($value !== '') {

@@ -111,6 +111,10 @@ class SyncPdaPublikasiCommand extends Command
         $this->info("Halaman diproses: {$result['pages']}");
         $this->info("Publikasi ditambahkan: {$result['created']}");
         $this->info("Publikasi sudah ada: {$result['already_exists']}");
+
+        $byType = $result['by_type'] ?? [];
+        $this->info('Rincian jenis: Artikel '.($byType['journal'] ?? 0).', Buku '.($byType['book'] ?? 0).', Prosiding '.($byType['proceedings'] ?? 0));
+
         $this->info("Publikasi dilewati: {$result['skipped']}");
 
         $this->enrichDoi($lastLuaranId);

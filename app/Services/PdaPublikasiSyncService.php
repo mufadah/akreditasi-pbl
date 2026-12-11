@@ -50,7 +50,7 @@ class PdaPublikasiSyncService
 
     /**
      * @param  (callable(array{status: string, dosen: Dosen, type: array{kind: string, name: string, index: ?string, classification: string}, year: ?int, title: string, page: int}): void)|null  $onItem
-     * @return array{pages: int, created: int, already_exists: int, skipped: int}
+     * @return array{pages: int, created: int, already_exists: int, skipped: int, by_type: array<string, int>}
      *
      * @throws ConnectionException
      */
@@ -63,6 +63,11 @@ class PdaPublikasiSyncService
             'created' => 0,
             'already_exists' => 0,
             'skipped' => 0,
+            'by_type' => [
+                'journal' => 0,
+                'book' => 0,
+                'proceedings' => 0,
+            ],
         ];
 
         $consecutiveFailures = 0;
@@ -142,7 +147,7 @@ class PdaPublikasiSyncService
      * tanpa mengakses jaringan, untuk dipakai saat PDA memblokir akses otomatis.
      *
      * @param  (callable(array{status: string, dosen: Dosen, type: array{kind: string, name: string, index: ?string, classification: string}, year: ?int, title: string, page: int}): void)|null  $onItem
-     * @return array{pages: int, created: int, already_exists: int, skipped: int}
+     * @return array{pages: int, created: int, already_exists: int, skipped: int, by_type: array<string, int>}
      */
     public function syncFromFile(string $path, ?string $year = null, ?callable $onItem = null): array
     {
@@ -164,6 +169,11 @@ class PdaPublikasiSyncService
             'created' => 0,
             'already_exists' => 0,
             'skipped' => 0,
+            'by_type' => [
+                'journal' => 0,
+                'book' => 0,
+                'proceedings' => 0,
+            ],
         ];
 
         $pages = isset($payload['pages']) && is_array($payload['pages']) ? $payload['pages'] : [$payload];
@@ -234,6 +244,7 @@ class PdaPublikasiSyncService
 
         if ($this->titleExists($title)) {
             $result['already_exists']++;
+            $this->countType($result, $type['kind']);
 
             if ($onItem !== null) {
                 $onItem([
@@ -314,6 +325,7 @@ class PdaPublikasiSyncService
         Luaran::create($data);
         $this->cachedTitles[mb_strtolower(trim($title))] = true;
         $result['created']++;
+        $this->countType($result, $type['kind']);
 
         if ($onItem !== null) {
             $onItem([
@@ -325,6 +337,14 @@ class PdaPublikasiSyncService
                 'page' => $page,
             ]);
         }
+    }
+
+    /**
+     * @param  array{pages: int, created: int, already_exists: int, skipped: int, by_type: array<string, int>}  $result
+     */
+    private function countType(array &$result, string $kind): void
+    {
+        $result['by_type'][$kind] = ($result['by_type'][$kind] ?? 0) + 1;
     }
 
     /**
@@ -568,7 +588,7 @@ class PdaPublikasiSyncService
         ])));
         $combined = strtolower(trim("{$kind} {$classification} {$category}"));
 
-        if (str_contains($kind, 'prosiding') || str_contains($kind, 'seminar')) {
+        if (str_contains($kind, 'prosiding') || str_contains($kind, 'seminar') || str_contains($kind, 'conference') || str_contains($kind, 'proceeding')) {
             $isInternasional = str_contains($combined, 'internasional');
 
             return [
@@ -579,7 +599,7 @@ class PdaPublikasiSyncService
             ];
         }
 
-        if (str_contains($kind, 'buku') || str_contains($kind, 'monograf')) {
+        if (str_contains($kind, 'buku') || str_contains($kind, 'monograf') || str_contains($kind, 'book') || str_contains($kind, 'monograph') || str_contains($kind, 'chapter')) {
             return [
                 'kind' => 'book',
                 'name' => 'Buku Ajar / Monograf',
@@ -606,7 +626,7 @@ class PdaPublikasiSyncService
             ];
         }
 
-        if (str_contains($kind, 'jurnal') || str_contains($kind, 'tulisan') || str_contains($kind, 'makalah')) {
+        if (str_contains($kind, 'jurnal') || str_contains($kind, 'tulisan') || str_contains($kind, 'makalah') || str_contains($kind, 'artikel') || str_contains($kind, 'article')) {
             return [
                 'kind' => 'journal',
                 'name' => 'Jurnal Nasional Terakreditasi',
