@@ -87,6 +87,8 @@ Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,ASESOR'])->group(
 });
 
 // 3. Menu Tridharma, Repository Evidence, & Interaksi (Admin, Kaprodi, Dosen, Asesor)
+Route::get('/kegiatan', [KegiatanController::class, 'listing'])->name('kegiatan.index');
+
 Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,DOSEN,ASESOR'])->group(function () {
     // Kerja Sama (Fitur 10 & Reminder Kedaluwarsa)
     Route::get('/kerja-sama/reminder-kedaluwarsa', [KerjaSamaController::class, 'reminderKedaluwarsa']);
@@ -101,7 +103,7 @@ Route::middleware(['auth.jwt', 'jwt.role:ADMINISTRATOR,KAPRODI,DOSEN,ASESOR'])->
     // Rute export harus sebelum apiResource agar tidak tertangkap sebagai {id}
     Route::get('/kegiatan/export', [KegiatanController::class, 'export']);
     Route::get('/luaran/export', [LuaranController::class, 'export']);
-    Route::apiResource('kegiatan', KegiatanController::class);
+    Route::apiResource('kegiatan', KegiatanController::class)->except('index');
     Route::apiResource('luaran', LuaranController::class);
     Route::post('/sertifikasi/sync-profil', [SertifikasiController::class, 'syncProfil']);
     Route::apiResource('sertifikasi', SertifikasiController::class);
