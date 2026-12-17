@@ -51,6 +51,8 @@ class PdaSyncService
             ])->timeout(20)->get($url);
 
             if (! $response->successful()) {
+                Log::warning("Fetch profil PDA gagal [{$url}] HTTP {$response->status()}");
+
                 return null;
             }
 
@@ -489,6 +491,19 @@ class PdaSyncService
                 if (! empty($list)) {
                     break;
                 }
+            }
+        }
+
+        // Jika mapping lokal belum tersedia (mis. di server production),
+        // ambil direktori dosen langsung dari PDA sekali lalu simpan sebagai cache.
+        if ($list === []) {
+            $list = $this->fetchLecturersListFromPda();
+
+            if ($list !== []) {
+                @file_put_contents(
+                    storage_path('app/dosen_polines.json'),
+                    json_encode($list, JSON_UNESCAPED_UNICODE)
+                );
             }
         }
 
