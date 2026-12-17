@@ -738,6 +738,112 @@ class PdaSyncService
     }
 
     /**
+     * Impor seluruh riwayat penelitian & pengabdian (semua tahun) dari data PDA satu dosen.
+     *
+     * Dedup global per (jenis, judul, tahun pelaksanaan): kegiatan yang sudah ada hanya
+     * ditambah anggota dosennya. Data list PDA tidak memuat ketua, sehingga peran
+     * yang disimpan adalah "Anggota Dosen" (ketua dapat diisi manual lewat aplikasi).
+     *
+     * @param  array<string, mixed>  $pdaDetail  Hasil fetchLecturerFromPda().
+     * @return array{penelitian: int, pengabdian: int, anggota_ditambahkan: int, dilewati: int}
+     */
+    public function syncKegiatanHistory(Dosen $dosen, array $pdaDetail): array
+    {
+        $result = ['penelitian' => 0, 'pengabdian' => 0, 'anggota_ditambahkan' => 0, 'dilewati' => 0];
+
+        $jenisKegiatan = [
+            'penelitian' => JenisKegiatan::where('nama_jenis_kegiatan', 'like', '%penelitian%')->value('id_jenis_kegiatan') ?? 1,
+            'pengabdian' => JenisKegiatan::where('nama_jenis_kegiatan', 'like', '%pkm%')->value('id_jenis_kegiatan') ?? 2,
+        ];
+
+        foreach ($jenisKegiatan as $tipe => $idJenis) {
+            foreach ($pdaDetail[$tipe] ?? [] as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+
+                $judul = trim((string) ($item['judul'] ?? ''));
+                $tahun = $this->tahunKegiatanValid($item['tahun_pelaksanaan'] ?? $item['tahun'] ?? $item['tahun_kegiatan'] ?? $item['tahun_usulan'] ?? null);
+
+                if ($judul === '' || $tahun === null) {
+                    $result['dilewati']++;
+
+                    continue;
+                }
+
+                try {
+                    DB::transaction(function () use ($dosen, $tipe, $idJenis, $judul, $tahun, $item, &$result): void {
+                        $kegiatan = Kegiatan::where('id_jenis_kegiatan', $idJenis)
+                            ->where('tahun_pelaksanaan', $tahun)
+                            ->whereRaw('LOWER(TRIM(judul_kegiatan)) = ?', [mb_strtolower($judul)])
+                            ->first();
+
+                        $baru = $kegiatan === null;
+
+                        if ($baru) {
+                            $kegiatan = Kegiatan::create(array_filter([
+                                'id_jenis_kegiatan' => $idJenis,
+                                'judul_kegiatan' => $judul,
+                                'lokasi_kegiatan' => $tipe === 'pengabdian' ? ($item['lokasi'] ?? null) : null,
+                                'tahun_usulan' => $this->tahunKegiatanValid($item['tahun_usulan'] ?? null) ?? $tahun,
+                                'tahun_kegiatan' => $this->tahunKegiatanValid($item['tahun_kegiatan'] ?? null) ?? $tahun,
+                                'tahun_pelaksanaan' => $tahun,
+                                'status_kegiatan' => $this->statusDariTahun($tahun),
+                                'afiliasi' => $tipe === 'penelitian' ? ($item['afiliasi'] ?? null) : null,
+                            ], fn (mixed $value): bool => $value !== null && $value !== ''));
+                            $result[$tipe]++;
+                        }
+
+                        $sudahAnggota = AnggotaKegiatan::where('id_kegiatan', $kegiatan->id_kegiatan)
+                            ->where('id_dosen', $dosen->id_dosen)
+                            ->exists();
+
+                        if (! $sudahAnggota) {
+                            AnggotaKegiatan::create([
+                                'id_kegiatan' => $kegiatan->id_kegiatan,
+                                'jenis_anggota' => 'dosen',
+                                'id_dosen' => $dosen->id_dosen,
+                                'peran' => 'Anggota Dosen',
+                            ]);
+
+                            if (! $baru) {
+                                $result['anggota_ditambahkan']++;
+                            }
+                        }
+                    });
+                } catch (\Throwable $e) {
+                    $result['dilewati']++;
+                    Log::warning("Gagal impor {$tipe} [{$judul}] untuk dosen {$dosen->id_dosen}: ".$e->getMessage());
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    private function tahunKegiatanValid(mixed $value): ?int
+    {
+        if (! is_scalar($value) || ! is_numeric($value)) {
+            return null;
+        }
+
+        $tahun = (int) $value;
+
+        return $tahun >= 1990 && $tahun <= (int) now()->format('Y') + 1 ? $tahun : null;
+    }
+
+    private function statusDariTahun(int $tahun): string
+    {
+        $sekarang = (int) now()->format('Y');
+
+        return match (true) {
+            $tahun < $sekarang => 'Selesai',
+            $tahun === $sekarang => 'Berjalan',
+            default => 'Pengajuan',
+        };
+    }
+
+    /**
      * @param  array<int, mixed>  $items
      * @return array<int, array<string, mixed>>
      */
