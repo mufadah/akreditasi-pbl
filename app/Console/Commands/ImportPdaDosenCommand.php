@@ -19,7 +19,8 @@ class ImportPdaDosenCommand extends Command
                             {--all : Impor seluruh dosen dari semua program studi Polines}
                             {--sync-publikasi : Otomatis sinkronisasi publikasi setelah impor selesai}
                             {--pages=5 : Jumlah halaman publikasi jika --sync-publikasi aktif}
-                            {--year= : Filter tahun publikasi jika --sync-publikasi aktif}';
+                            {--year= : Filter tahun publikasi jika --sync-publikasi aktif}
+                            {--skip-akun : Jangan sinkronkan akun SSO K1 setelah impor}';
 
     /**
      * The console command description.
@@ -67,6 +68,8 @@ class ImportPdaDosenCommand extends Command
             $this->line("  - Dilewati    : {$result['skipped']}");
         }
 
+        $this->syncDosenAccounts();
+
         if ($this->option('sync-publikasi')) {
             $this->newLine();
             $this->info('Melanjutkan sinkronisasi publikasi ilmiah dari PDA...');
@@ -81,5 +84,24 @@ class ImportPdaDosenCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Buat/tautkan akun SSO K1 untuk dosen hasil impor, jika kredensial
+     * admin K1 tersedia.
+     */
+    private function syncDosenAccounts(): void
+    {
+        $hasAdminAccess = trim((string) config('services.k1.admin_token', '')) !== ''
+            || (trim((string) config('services.k1.admin_email', '')) !== ''
+                && (string) config('services.k1.admin_password', '') !== '');
+
+        if ($this->option('skip-akun') || ! $hasAdminAccess) {
+            return;
+        }
+
+        $this->newLine();
+        $this->line('Menyinkronkan akun SSO K1 dengan data dosen...');
+        $this->call('pda:sync-akun-dosen', ['--create' => true]);
     }
 }

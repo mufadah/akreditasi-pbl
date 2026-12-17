@@ -18,6 +18,11 @@ class Dosen extends Model
 
     protected $guarded = ['id_dosen'];
 
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'user_id', 'id');
+    }
+
     public function jabatanAkademik(): BelongsTo
     {
         return $this->belongsTo(JabatanAkademik::class, 'id_jabatan', 'id_jabatan');

@@ -1,0 +1,326 @@
+diff --git a/app/Console/Commands/SyncPdaKegiatanCommand.php b/app/Console/Commands/SyncPdaKegiatanCommand.php
+new file mode 100644
+index 0000000..2fd2f1b
+--- /dev/null
++++ b/app/Console/Commands/SyncPdaKegiatanCommand.php
+@@ -0,0 +1,74 @@
++<?php
++
++namespace App\Console\Commands;
++
++use App\Models\Dosen;
++use App\Services\PdaSyncService;
++use Illuminate\Console\Command;
++use Illuminate\Support\Facades\DB;
++use Throwable;
++
++class SyncPdaKegiatanCommand extends Command
++{
++    protected $signature = 'pda:sync-kegiatan
++                            {--dosen= : ID dosen tertentu (default: semua dosen DTPS)}
++                            {--dry-run : Hitung saja, tidak menyimpan apa pun}';
++
++    protected $description = 'Impor seluruh riwayat Penelitian & PkM dosen DTPS (prodi TRK) dari PDA Polines';
++
++    public function handle(PdaSyncService $service): int
++    {
++        $query = Dosen::query()->where('status_dosen', 'DTPS')->orderBy('id_dosen');
++        if ($this->option('dosen')) {
++            $query->where('id_dosen', (int) $this->option('dosen'));
++        }
++
++        $dosenList = $query->get();
++        if ($dosenList->isEmpty()) {
++            $this->warn('Tidak ada dosen DTPS yang cocok.');
++
++            return self::SUCCESS;
++        }
++
++        $dryRun = (bool) $this->option('dry-run');
++        $this->info(($dryRun ? '[DRY-RUN] ' : '')."Mengimpor Penelitian & PkM untuk {$dosenList->count()} dosen...");
++
++        $total = ['penelitian' => 0, 'pengabdian' => 0, 'anggota_ditambahkan' => 0, 'dilewati' => 0];
++
++        DB::beginTransaction();
++
++        try {
++            foreach ($dosenList as $dosen) {
++                $slug = $service->resolvePdaSlug($dosen);
++                $detail = $slug ? $service->fetchLecturerFromPda($slug) : null;
++
++                if (! $detail) {
++                    $this->warn("  ✘ [{$dosen->nama_dosen}] profil PDA tidak ditemukan / gagal diambil.");
++
++                    continue;
++                }
++
++                $hasil = $service->syncKegiatanHistory($dosen, $detail);
++                foreach ($hasil as $kunci => $jumlah) {
++                    $total[$kunci] += $jumlah;
++                }
++
++                $this->line("  ✔ [{$dosen->nama_dosen}] penelitian baru {$hasil['penelitian']}, PkM baru {$hasil['pengabdian']}, anggota ditambah {$hasil['anggota_ditambahkan']}, dilewati {$hasil['dilewati']}");
++
++                usleep(300000);
++            }
++
++            $dryRun ? DB::rollBack() : DB::commit();
++        } catch (Throwable $e) {
++            DB::rollBack();
++            $this->error('Gagal: '.$e->getMessage());
++
++            return self::FAILURE;
++        }
++
++        $this->newLine();
++        $this->info("Total: penelitian baru {$total['penelitian']}, PkM baru {$total['pengabdian']}, anggota ditambah {$total['anggota_ditambahkan']}, dilewati {$total['dilewati']}".($dryRun ? ' (TIDAK disimpan)' : ''));
++
++        return self::SUCCESS;
++    }
++}
+diff --git a/app/Services/PdaSyncService.php b/app/Services/PdaSyncService.php
+index 47215cd..8a6b764 100644
+--- a/app/Services/PdaSyncService.php
++++ b/app/Services/PdaSyncService.php
+@@ -737,6 +737,112 @@ public function syncDosen(int|string $dosenId): array
+         ];
+     }
+ 
++    /**
++     * Impor seluruh riwayat penelitian & pengabdian (semua tahun) dari data PDA satu dosen.
++     *
++     * Dedup global per (jenis, judul, tahun pelaksanaan): kegiatan yang sudah ada hanya
++     * ditambah anggota dosennya. Data list PDA tidak memuat ketua, sehingga peran
++     * yang disimpan adalah "Anggota Dosen" (ketua dapat diisi manual lewat aplikasi).
++     *
++     * @param  array<string, mixed>  $pdaDetail  Hasil fetchLecturerFromPda().
++     * @return array{penelitian: int, pengabdian: int, anggota_ditambahkan: int, dilewati: int}
++     */
++    public function syncKegiatanHistory(Dosen $dosen, array $pdaDetail): array
++    {
++        $result = ['penelitian' => 0, 'pengabdian' => 0, 'anggota_ditambahkan' => 0, 'dilewati' => 0];
++
++        $jenisKegiatan = [
++            'penelitian' => JenisKegiatan::where('nama_jenis_kegiatan', 'like', '%penelitian%')->value('id_jenis_kegiatan') ?? 1,
++            'pengabdian' => JenisKegiatan::where('nama_jenis_kegiatan', 'like', '%pkm%')->value('id_jenis_kegiatan') ?? 2,
++        ];
++
++        foreach ($jenisKegiatan as $tipe => $idJenis) {
++            foreach ($pdaDetail[$tipe] ?? [] as $item) {
++                if (! is_array($item)) {
++                    continue;
++                }
++
++                $judul = trim((string) ($item['judul'] ?? ''));
++                $tahun = $this->tahunKegiatanValid($item['tahun_pelaksanaan'] ?? $item['tahun'] ?? $item['tahun_kegiatan'] ?? $item['tahun_usulan'] ?? null);
++
++                if ($judul === '' || $tahun === null) {
++                    $result['dilewati']++;
++
++                    continue;
++                }
++
++                try {
++                    DB::transaction(function () use ($dosen, $tipe, $idJenis, $judul, $tahun, $item, &$result): void {
++                        $kegiatan = Kegiatan::where('id_jenis_kegiatan', $idJenis)
++                            ->where('tahun_pelaksanaan', $tahun)
++                            ->whereRaw('LOWER(TRIM(judul_kegiatan)) = ?', [mb_strtolower($judul)])
++                            ->first();
++
++                        $baru = $kegiatan === null;
++
++                        if ($baru) {
++                            $kegiatan = Kegiatan::create(array_filter([
++                                'id_jenis_kegiatan' => $idJenis,
++                                'judul_kegiatan' => $judul,
++                                'lokasi_kegiatan' => $tipe === 'pengabdian' ? ($item['lokasi'] ?? null) : null,
++                                'tahun_usulan' => $this->tahunKegiatanValid($item['tahun_usulan'] ?? null) ?? $tahun,
++                                'tahun_kegiatan' => $this->tahunKegiatanValid($item['tahun_kegiatan'] ?? null) ?? $tahun,
++                                'tahun_pelaksanaan' => $tahun,
++                                'status_kegiatan' => $this->statusDariTahun($tahun),
++                                'afiliasi' => $tipe === 'penelitian' ? ($item['afiliasi'] ?? null) : null,
++                            ], fn (mixed $value): bool => $value !== null && $value !== ''));
++                            $result[$tipe]++;
++                        }
++
++                        $sudahAnggota = AnggotaKegiatan::where('id_kegiatan', $kegiatan->id_kegiatan)
++                            ->where('id_dosen', $dosen->id_dosen)
++                            ->exists();
++
++                        if (! $sudahAnggota) {
++                            AnggotaKegiatan::create([
++                                'id_kegiatan' => $kegiatan->id_kegiatan,
++                                'jenis_anggota' => 'dosen',
++                                'id_dosen' => $dosen->id_dosen,
++                                'peran' => 'Anggota Dosen',
++                            ]);
++
++                            if (! $baru) {
++                                $result['anggota_ditambahkan']++;
++                            }
++                        }
++                    });
++                } catch (\Throwable $e) {
++                    $result['dilewati']++;
++                    Log::warning("Gagal impor {$tipe} [{$judul}] untuk dosen {$dosen->id_dosen}: ".$e->getMessage());
++                }
++            }
++        }
++
++        return $result;
++    }
++
++    private function tahunKegiatanValid(mixed $value): ?int
++    {
++        if (! is_scalar($value) || ! is_numeric($value)) {
++            return null;
++        }
++
++        $tahun = (int) $value;
++
++        return $tahun >= 1990 && $tahun <= (int) now()->format('Y') + 1 ? $tahun : null;
++    }
++
++    private function statusDariTahun(int $tahun): string
++    {
++        $sekarang = (int) now()->format('Y');
++
++        return match (true) {
++            $tahun < $sekarang => 'Selesai',
++            $tahun === $sekarang => 'Berjalan',
++            default => 'Pengajuan',
++        };
++    }
++
+     /**
+      * @param  array<int, mixed>  $items
+      * @return array<int, array<string, mixed>>
+diff --git a/tests/Feature/PdaKegiatanHistoryTest.php b/tests/Feature/PdaKegiatanHistoryTest.php
+new file mode 100644
+index 0000000..1334469
+--- /dev/null
++++ b/tests/Feature/PdaKegiatanHistoryTest.php
+@@ -0,0 +1,123 @@
++<?php
++
++use App\Models\AnggotaKegiatan;
++use App\Models\Dosen;
++use App\Models\Kegiatan;
++use App\Services\PdaSyncService;
++use Database\Seeders\DatabaseSeeder;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++
++uses(RefreshDatabase::class);
++
++beforeEach(function () {
++    $this->seed(DatabaseSeeder::class);
++});
++
++function dosenDtps(string $nama, string $nidn): Dosen
++{
++    return Dosen::create([
++        'id_jabatan' => 1,
++        'id_pendidikan' => 1,
++        'nama_dosen' => $nama,
++        'nidn' => $nidn,
++        'email' => $nidn.'@polines.ac.id',
++        'status_dosen' => 'DTPS',
++    ]);
++}
++
++function detailPda(): array
++{
++    $tahunIni = (int) now()->format('Y');
++
++    return [
++        'penelitian' => [
++            ['judul' => 'Smart Flexi Inverter', 'tahun_usulan' => (string) $tahunIni, 'tahun_kegiatan' => (string) $tahunIni, 'tahun_pelaksanaan' => (string) $tahunIni, 'kelompok_bidang' => 'Teknik Elektro', 'afiliasi' => 'Politeknik Negeri Semarang'],
++            ['judul' => 'Penelitian Lama', 'tahun_usulan' => '2019', 'tahun_kegiatan' => '2020', 'tahun_pelaksanaan' => '2020', 'afiliasi' => 'Politeknik Negeri Semarang'],
++            ['judul' => 'Penelitian Mendatang', 'tahun_usulan' => (string) ($tahunIni + 1), 'tahun_kegiatan' => (string) ($tahunIni + 1), 'tahun_pelaksanaan' => (string) ($tahunIni + 1)],
++            ['judul' => '', 'tahun_pelaksanaan' => '2024'],
++            ['judul' => 'Tanpa Tahun'],
++        ],
++        'pengabdian' => [
++            ['judul' => 'Asesmen Lapangan Program Studi', 'tahun' => '2025', 'lokasi' => 'Cimahi, Jawa Barat'],
++        ],
++    ];
++}
++
++test('syncKegiatanHistory imports all years with derived status, afiliasi and lokasi', function () {
++    $dosen = dosenDtps('Dosen A', '0000000001');
++
++    $hasil = app(PdaSyncService::class)->syncKegiatanHistory($dosen, detailPda());
++
++    expect($hasil['penelitian'])->toBe(3)
++        ->and($hasil['pengabdian'])->toBe(1)
++        ->and($hasil['dilewati'])->toBe(2);
++
++    $lama = Kegiatan::where('judul_kegiatan', 'Penelitian Lama')->first();
++    expect($lama->status_kegiatan)->toBe('Selesai')
++        ->and($lama->tahun_pelaksanaan)->toBe(2020)
++        ->and($lama->afiliasi)->toBe('Politeknik Negeri Semarang');
++
++    expect(Kegiatan::where('judul_kegiatan', 'Smart Flexi Inverter')->value('status_kegiatan'))->toBe('Berjalan')
++        ->and(Kegiatan::where('judul_kegiatan', 'Penelitian Mendatang')->value('status_kegiatan'))->toBe('Pengajuan');
++
++    $pkm = Kegiatan::where('judul_kegiatan', 'Asesmen Lapangan Program Studi')->first();
++    expect($pkm->lokasi_kegiatan)->toBe('Cimahi, Jawa Barat')
++        ->and($pkm->tahun_pelaksanaan)->toBe(2025);
++
++    expect(AnggotaKegiatan::where('id_dosen', $dosen->id_dosen)->where('peran', 'Anggota Dosen')->count())->toBe(4);
++});
++
++test('syncKegiatanHistory deduplicates across lecturers and only adds members', function () {
++    $tahunIni = (int) now()->format('Y');
++    $a = dosenDtps('Dosen A', '0000000001');
++    $b = dosenDtps('Dosen B', '0000000002');
++    $service = app(PdaSyncService::class);
++
++    $service->syncKegiatanHistory($a, detailPda());
++    $jumlahKegiatan = Kegiatan::count();
++
++    $hasil = $service->syncKegiatanHistory($b, [
++        'penelitian' => [['judul' => ' smart flexi inverter ', 'tahun_pelaksanaan' => (string) $tahunIni]],
++    ]);
++
++    expect(Kegiatan::count())->toBe($jumlahKegiatan)
++        ->and($hasil['penelitian'])->toBe(0)
++        ->and($hasil['anggota_ditambahkan'])->toBe(1);
++
++    $kegiatan = Kegiatan::where('judul_kegiatan', 'Smart Flexi Inverter')->first();
++    expect(AnggotaKegiatan::where('id_kegiatan', $kegiatan->id_kegiatan)->count())->toBe(2);
++
++    // Menjalankan ulang tidak menggandakan apa pun.
++    $service->syncKegiatanHistory($b, ['penelitian' => [['judul' => 'Smart Flexi Inverter', 'tahun_pelaksanaan' => (string) $tahunIni]]]);
++    expect(AnggotaKegiatan::where('id_kegiatan', $kegiatan->id_kegiatan)->count())->toBe(2);
++});
++
++test('pda:sync-kegiatan only processes DTPS lecturers and dry-run saves nothing', function () {
++    $dtps = dosenDtps('Dosen Uji DTPS', '0000000001');
++    Dosen::create([
++        'id_jabatan' => 1, 'id_pendidikan' => 1, 'nama_dosen' => 'Pengajar Luar Uji', 'nidn' => '0000000099',
++        'email' => 'luar@polines.ac.id', 'status_dosen' => 'Tidak Tetap',
++    ]);
++
++    $dipanggil = [];
++    $mock = Mockery::mock(PdaSyncService::class)->makePartial();
++    $mock->shouldReceive('resolvePdaSlug')->andReturnUsing(function (Dosen $d) use (&$dipanggil) {
++        $dipanggil[] = $d->nama_dosen;
++
++        return 'slug-'.$d->id_dosen;
++    });
++    $mock->shouldReceive('fetchLecturerFromPda')->andReturn(detailPda());
++    app()->instance(PdaSyncService::class, $mock);
++
++    $awal = Kegiatan::count();
++
++    $this->artisan('pda:sync-kegiatan', ['--dry-run' => true])->assertExitCode(0);
++    expect(Kegiatan::count())->toBe($awal)
++        ->and($dipanggil)->toContain('Dosen Uji DTPS')
++        ->and($dipanggil)->not->toContain('Pengajar Luar Uji');
++
++    $this->artisan('pda:sync-kegiatan')->assertExitCode(0);
++    // Data PDA sama untuk semua dosen DTPS: 4 kegiatan unik (3 penelitian + 1 PkM), tanpa duplikat.
++    expect(Kegiatan::count())->toBe($awal + 4)
++        ->and(AnggotaKegiatan::where('id_dosen', $dtps->id_dosen)->count())->toBe(4);
++});

@@ -17,7 +17,8 @@ class SyncPdaDosenCommand extends Command
                             {--dosen= : ID Dosen tertentu untuk disinkronkan}
                             {--all : Sinkronkan seluruh dosen yang terdaftar}
                             {--import-dosen : Impor/perbarui master data dosen dari PDA terlebih dahulu}
-                            {--limit= : Batasi jumlah dosen jika menggunakan --all}';
+                            {--limit= : Batasi jumlah dosen jika menggunakan --all}
+                            {--skip-akun : Jangan sinkronkan akun SSO K1 setelah scraping}';
 
     /**
      * The console command description.
@@ -59,6 +60,7 @@ class SyncPdaDosenCommand extends Command
 
             if ($result['success']) {
                 $this->info("✔ {$result['message']}");
+                $this->syncDosenAccounts();
 
                 return self::SUCCESS;
             }
@@ -108,6 +110,27 @@ class SyncPdaDosenCommand extends Command
         $this->newLine();
         $this->info("Sinkronisasi berkala selesai! Berhasil menyinkronkan {$successCount}/{$total} dosen.");
 
+        $this->syncDosenAccounts();
+
         return self::SUCCESS;
+    }
+
+    /**
+     * Buat/tautkan akun SSO K1 untuk dosen yang baru di-scrape, jika
+     * kredensial admin K1 tersedia.
+     */
+    private function syncDosenAccounts(): void
+    {
+        $hasAdminAccess = trim((string) config('services.k1.admin_token', '')) !== ''
+            || (trim((string) config('services.k1.admin_email', '')) !== ''
+                && (string) config('services.k1.admin_password', '') !== '');
+
+        if ($this->option('skip-akun') || ! $hasAdminAccess) {
+            return;
+        }
+
+        $this->newLine();
+        $this->line('Menyinkronkan akun SSO K1 dengan data dosen...');
+        $this->call('pda:sync-akun-dosen', ['--create' => true]);
     }
 }

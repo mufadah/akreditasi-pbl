@@ -40,6 +40,10 @@ return [
         'url' => env('K1_API_URL', env('K1_BASE_URL', 'http://akademik.fayra.my.id/api')),
         'login_url' => env('K1_LOGIN_URL', 'http://akademik.fayra.my.id/api/auth/login'),
         'key' => env('K1_API_KEY', ''),
+        'admin_email' => env('K1_ADMIN_EMAIL', ''),
+        'admin_password' => env('K1_ADMIN_PASSWORD', ''),
+        'admin_token' => env('K1_ADMIN_TOKEN', ''),
+        'dosen_default_password' => env('K1_DOSEN_DEFAULT_PASSWORD', ''),
     ],
 
     'k3' => [

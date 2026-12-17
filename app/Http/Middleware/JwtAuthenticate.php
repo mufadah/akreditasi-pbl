@@ -242,11 +242,31 @@ class JwtAuthenticate
         Auth::setUser($user);
         $request->setUserResolver(fn () => $user);
 
-        // Resolusi ID Dosen di database K2 (jika ada) untuk pengecekan kepemilikan data (Decision 10)
+        // Resolusi ID Dosen di database K2 (jika ada) untuk pengecekan kepemilikan data (Decision 10).
+        // Prioritas: user_id (klaim sub) -> email -> id_dosen lama (kompatibilitas).
         $currentDosenId = null;
-        if (! empty($user->email)) {
-            $currentDosenId = Dosen::where('email', $user->email)->value('id_dosen');
+
+        if (! empty($userId)) {
+            $currentDosenId = Dosen::where('user_id', $userId)->value('id_dosen');
         }
+
+        if (! $currentDosenId && ! empty($email)) {
+            $dosen = Dosen::where('email', $email)->first();
+            if ($dosen) {
+                $currentDosenId = $dosen->id_dosen;
+
+                if (empty($dosen->user_id) && ! empty($userId)) {
+                    $dosen->update(['user_id' => $userId]);
+                } elseif (! empty($dosen->user_id) && ! empty($userId) && (int) $dosen->user_id !== (int) $userId) {
+                    Log::warning('user_id pada data dosen berbeda dengan klaim sub JWT', [
+                        'id_dosen' => $dosen->id_dosen,
+                        'user_id_tersimpan' => $dosen->user_id,
+                        'sub_token' => $userId,
+                    ]);
+                }
+            }
+        }
+
         if (! $currentDosenId && ! empty($user->id)) {
             $currentDosenId = Dosen::where('id_dosen', $user->id)->value('id_dosen');
         }

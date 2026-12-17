@@ -80,6 +80,109 @@ class K1ApiService
     }
 
     /**
+     * Token admin K1 untuk operasi manajemen user.
+     *
+     * Bisa dari K1_ADMIN_TOKEN statis, atau login memakai
+     * K1_ADMIN_EMAIL + K1_ADMIN_PASSWORD.
+     */
+    public function adminToken(): ?string
+    {
+        $staticToken = trim((string) config('services.k1.admin_token', ''));
+        if ($staticToken !== '') {
+            return $staticToken;
+        }
+
+        $email = trim((string) config('services.k1.admin_email', ''));
+        $password = (string) config('services.k1.admin_password', '');
+        if ($email === '' || $password === '') {
+            return null;
+        }
+
+        $response = $this->login($email, $password);
+        if (! is_array($response) || ($response['success'] ?? false) !== true) {
+            return null;
+        }
+
+        $token = $response['data']['authorization']['access_token']
+            ?? ($response['data']['token'] ?? ($response['access_token'] ?? ($response['token'] ?? null)));
+
+        return is_string($token) && $token !== '' ? $token : null;
+    }
+
+    /**
+     * Ambil seluruh user dari API K1.
+     *
+     * @return array<int, array<string, mixed>>|null
+     */
+    public function getUsers(?string $token = null): ?array
+    {
+        $token ??= $this->adminToken();
+        if (! $token || empty($this->baseUrl)) {
+            return null;
+        }
+
+        try {
+            $response = Http::timeout(20)
+                ->withToken($token)
+                ->acceptJson()
+                ->get(rtrim($this->baseUrl, '/').'/users');
+
+            if (! $response->successful()) {
+                Log::warning('Gagal mengambil daftar user K1', ['status' => $response->status()]);
+
+                return null;
+            }
+
+            $data = $response->json('data', []);
+
+            return is_array($data) ? $data : null;
+        } catch (\Throwable $e) {
+            Log::warning('Gagal mengambil daftar user K1: '.$e->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
+     * Buat user baru di K1.
+     *
+     * @param  array{nama: string, email: string, password: string, role: string}  $payload
+     * @return array<string, mixed>|null
+     */
+    public function createUser(array $payload, ?string $token = null): ?array
+    {
+        $token ??= $this->adminToken();
+        if (! $token || empty($this->baseUrl)) {
+            return null;
+        }
+
+        try {
+            $response = Http::timeout(20)
+                ->withToken($token)
+                ->acceptJson()
+                ->post(rtrim($this->baseUrl, '/').'/users', $payload);
+
+            if (! $response->successful()) {
+                Log::warning('Gagal membuat user K1', [
+                    'status' => $response->status(),
+                    'email' => $payload['email'] ?? null,
+                    'message' => $response->json('message'),
+                ]);
+
+                return null;
+            }
+
+            $data = $response->json('data', []);
+
+            return is_array($data) ? $data : null;
+        } catch (\Throwable $e) {
+            Log::warning('Gagal membuat user K1: '.$e->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
      * Verifikasi token ke endpoint server K1 (fallback untuk token opaque/Sanctum atau secret berbeda).
      *
      * @return array<string, mixed>|null Data payload/user jika valid, atau null jika gagal/tidak valid
