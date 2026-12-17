@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      reset_luaran:
+        description: "Kosongkan data luaran lama (backup dulu) lalu impor .github/data/publikasi.json"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,12 +49,142 @@ jobs:
           echo "Running database migrations..."
           php artisan migrate --force
 
+      - name: Detect PDA-related changes
+        id: pda_changes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+          echo "reset=false" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ inputs.reset_luaran }}" = "true" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "reset=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Manual run: reset luaran + impor publikasi diminta."
+            exit 0
+          fi
+
+          BEFORE_SHA="${{ github.event.before }}"
+          CURRENT_SHA="${{ github.sha }}"
+
+          if ! git cat-file -e "${BEFORE_SHA}" >/dev/null 2>&1; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Previous commit SHA not found, running PDA sync anyway."
+            exit 0
+          fi
+
+          CHANGED_FILES="$(git diff --name-only "${BEFORE_SHA}" "${CURRENT_SHA}")"
+
+          if echo "${CHANGED_FILES}" | grep -Ei 'pda|status_keaktifan' > /dev/null; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "PDA-related files changed:"
+            echo "${CHANGED_FILES}"
+          fi
+
+          if echo "${CHANGED_FILES}" | grep -qx '.github/data/publikasi.json'; then
+            echo "reset=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::.github/data/publikasi.json berubah: data luaran lama akan diganti."
+          fi
+
+      - name: Backup and reset old luaran data
+        if: steps.pda_changes.outputs.reset == 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          TS="$(date +%Y%m%d_%H%M%S)"
+          echo "Membuat backup tabel (suffix _${TS})..."
+          php artisan tinker --execute="DB::statement(\"CREATE TABLE IF NOT EXISTS luaran_backup_${TS} AS SELECT * FROM luaran\"); DB::statement(\"CREATE TABLE IF NOT EXISTS evidence_backup_${TS} AS SELECT * FROM evidence\"); DB::statement(\"CREATE TABLE IF NOT EXISTS luaran_penulis_backup_${TS} AS SELECT * FROM luaran_penulis\");"
+
+          echo "Menghapus data luaran lama..."
+          php artisan tinker --execute="App\Models\Luaran::query()->delete();"
+
+      - name: Sync lecturer data from PDA
+        if: steps.pda_changes.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
           echo "Syncing lecturer data from PDA..."
           php artisan pda:sync-dosen --no-interaction \
             || echo "PDA sync skipped: portal PDA menolak akses dari runner ini. Data dosen existing tidak diubah."
 
+      - name: Import publications from bundled JSON
+        if: steps.pda_changes.outputs.reset == 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          echo "Mengimpor publikasi dari .github/data/publikasi.json..."
+          php artisan pda:sync-publikasi --file=.github/data/publikasi.json --no-interaction --no-doi
+
+      - name: Fill missing DOI
+        if: steps.pda_changes.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          echo "Filling missing DOI via Crossref/OpenAlex..."
+          php artisan luaran:enrich-doi --no-interaction --ringkas
+
+      - name: Sync publications from PDA
+        if: steps.pda_changes.outputs.changed == 'true' && steps.pda_changes.outputs.reset != 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          echo "Syncing publications from PDA..."
+          php artisan pda:sync-publikasi --pages=50 --no-interaction \
+            || echo "PDA sync skipped: portal PDA menolak akses dari runner ini. Data publikasi existing tidak diubah."
+
+      - name: Ensure Laravel scheduler is active
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
+          PHP_BIN="$(command -v php)"
+          CRON_LINE="* * * * * cd /var/www/api-tridharma && ${PHP_BIN} artisan schedule:run >> /dev/null 2>&1"
+
+          if crontab -l 2>/dev/null | grep -Fq "artisan schedule:run"; then
+            echo "Cron scheduler Laravel sudah terpasang."
+          else
+            (crontab -l 2>/dev/null || true; echo "${CRON_LINE}") | crontab -
+            echo "Cron scheduler Laravel ditambahkan untuk user $(whoami)."
+          fi
+
+          crontab -l | grep "artisan schedule:run"
+
+      - name: Generating Swagger API documentation...
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
+
           echo "Generating Swagger API documentation..."
           php artisan l5-swagger:generate --no-interaction
+
+      - name: Rebuilding Laravel caches...
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd /var/www/api-tridharma
 
           echo "Rebuilding Laravel caches..."
           php artisan config:clear

@@ -143,6 +143,7 @@ class SyncPdaAllCommand extends Command
             $this->call('luaran:enrich-doi', [
                 '--after-id' => $lastLuaranId,
                 '--ringkas' => true,
+                '--trust-source' => true,
                 '--sleep' => (int) $this->option('doi-sleep'),
             ]);
         }

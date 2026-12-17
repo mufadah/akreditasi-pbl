@@ -238,6 +238,7 @@ class PdaDosenMasterSyncService
     private function fetchDirectoryPayload(): array
     {
         $response = Http::withHeaders(self::REQUEST_HEADERS)
+            ->withOptions(['version' => '2.0'])
             ->acceptJson()
             ->timeout(30)
             ->get(self::DIRECTORY_URL, ['limit' => 500]);
@@ -362,6 +363,7 @@ class PdaDosenMasterSyncService
 
             try {
                 $response = Http::withHeaders(self::REQUEST_HEADERS)
+                    ->withOptions(['version' => '2.0'])
                     ->timeout(20)
                     ->get(self::DETAIL_URL.'/'.rawurlencode($slug));
             } catch (ConnectionException $exception) {

@@ -3,6 +3,7 @@
 use App\Models\Dosen;
 use App\Models\JenisLuaran;
 use App\Models\Luaran;
+use App\Services\PdaPublikasiSyncService;
 use Database\Seeders\DatabaseSeeder;
 use Firebase\JWT\JWT;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -80,6 +81,42 @@ test('pda publication sync imports matching lecturer publications and uses the r
         && str_contains($request->url(), 'direction=desc')
         && $request->hasHeader('Referer', 'https://pda.polines.ac.id/publikasi')
         && $request->hasHeader('X-Requested-With', 'XMLHttpRequest'));
+});
+
+test('pda publication sync classifies a plain artikel type as a journal', function () {
+    $dosen = Dosen::create([
+        'id_jabatan' => 1,
+        'id_pendidikan' => 1,
+        'nama_dosen' => 'Dosen Artikel Test',
+        'nidn' => '0066778899',
+        'nuptk' => '198401012005011006',
+        'email' => 'artikel-test@polines.ac.id',
+        'status_dosen' => 'DTPS',
+    ]);
+
+    Http::fake(function (Request $request) use ($dosen) {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+        return Http::response([
+            'data' => [
+                'data' => (int) ($query['page'] ?? 0) === 1 ? [[
+                    'judul' => 'Artikel Tanpa Indeksasi',
+                    'jenis_publikasi' => 'Artikel',
+                    'tahun' => 2024,
+                    'authors' => [['nidn' => $dosen->nidn]],
+                ]] : [],
+            ],
+        ]);
+    });
+
+    $this->artisan('pda:sync-publikasi --pages=2 --no-doi')
+        ->expectsOutputToContain('Rincian jenis: Artikel 1, Buku 0, Prosiding 0')
+        ->assertSuccessful();
+
+    $luaran = Luaran::query()->where('nama_jurnal', 'Artikel Tanpa Indeksasi')->firstOrFail();
+
+    expect($luaran->id_dosen)->toBe($dosen->id_dosen)
+        ->and($luaran->jenisLuaran->nama_jenis_luaran)->toBe('Jurnal Nasional Terakreditasi');
 });
 
 test('pda publication sync matches authors by nidn and name and skips outsiders and duplicate titles', function () {
@@ -351,6 +388,73 @@ test('pda publication sync imports publications from a json file without network
     expect(Luaran::query()->where('nama_jurnal', 'Publikasi Dari File 2025')->value('id_dosen'))->toBe($dosen->id_dosen)
         ->and(Luaran::query()->where('nama_prosiding', 'Publikasi Dari File Halaman Dua')->exists())->toBeTrue()
         ->and(Luaran::query()->where('nama_jurnal', 'Publikasi Dari File 2020')->exists())->toBeFalse();
+});
+
+test('pda publication sync extracts doi from tautan when doi field is empty', function () {
+    Http::fake();
+
+    $dosen = Dosen::create([
+        'id_jabatan' => 1,
+        'id_pendidikan' => 1,
+        'nama_dosen' => 'Dosen DOI Dari Tautan',
+        'nidn' => '0011001100',
+        'nuptk' => '198901012020012001',
+        'email' => 'doi-tautan@polines.ac.id',
+        'status_dosen' => 'DTPS',
+    ]);
+
+    $file = tempnam(sys_get_temp_dir(), 'pda-doi-tautan-');
+    file_put_contents($file, json_encode([[
+        'judul' => 'Publikasi DOI Dari Tautan',
+        'jenis_publikasi' => 'Jurnal nasional terakreditasi',
+        'tahun' => 2025,
+        'tanggal' => '2025-04-01',
+        'tautan' => 'https://doi.org/10.1234/from-tautan',
+        'dosen' => ['nip' => '198901012020012001', 'nama' => 'Dosen DOI Dari Tautan'],
+    ]]));
+
+    try {
+        app(PdaPublikasiSyncService::class)->syncFromFile($file);
+    } finally {
+        unlink($file);
+    }
+
+    expect($dosen->exists)->toBeTrue()
+        ->and(Luaran::query()->where('nama_jurnal', 'Publikasi DOI Dari Tautan')->value('doi'))->toBe('10.1234/from-tautan');
+});
+
+test('pda publication sync normalizes embedded doi urls in the doi field', function () {
+    Http::fake();
+
+    $dosen = Dosen::create([
+        'id_jabatan' => 1,
+        'id_pendidikan' => 1,
+        'nama_dosen' => 'Dosen DOI Field',
+        'nidn' => '0011002200',
+        'nuptk' => '198901012020012003',
+        'email' => 'doi-field@polines.ac.id',
+        'status_dosen' => 'DTPS',
+    ]);
+
+    $file = tempnam(sys_get_temp_dir(), 'pda-doi-field-');
+    file_put_contents($file, json_encode([[
+        'judul' => 'Publikasi DOI Field',
+        'jenis_publikasi' => 'Jurnal nasional terakreditasi',
+        'tahun' => 2025,
+        'tanggal' => '2025-04-01',
+        'DOI' => 'DOI: https://doi.org/10.1234/from-doi-field.',
+        'tautan' => 'https://journal.example/articles/1',
+        'dosen' => ['nip' => '198901012020012003', 'nama' => 'Dosen DOI Field'],
+    ]]));
+
+    try {
+        app(PdaPublikasiSyncService::class)->syncFromFile($file);
+    } finally {
+        unlink($file);
+    }
+
+    expect($dosen->exists)->toBeTrue()
+        ->and(Luaran::query()->where('nama_jurnal', 'Publikasi DOI Field')->value('doi'))->toBe('10.1234/from-doi-field');
 });
 
 test('pda publication sync fills doi for newly imported publications in one command', function () {
