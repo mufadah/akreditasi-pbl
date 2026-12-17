@@ -6,12 +6,15 @@ use App\Exports\KegiatanExport;
 use App\Http\Concerns\HandlesTridharmaQueries;
 use App\Http\Concerns\HasTridharmaResponse;
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\JwtAuthenticate;
+use App\Http\Middleware\RoleMiddleware;
 use App\Imports\KegiatanImport;
 use App\Models\Kegiatan;
 use App\Support\TridharmaData;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pipeline\Pipeline;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -19,6 +22,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class KegiatanController extends Controller
 {
@@ -137,6 +141,24 @@ class KegiatanController extends Controller
     /**
      * Ambil daftar kegiatan dengan filter pencarian dan paginasi.
      */
+    public function listing(Request $request, Pipeline $pipeline): Response
+    {
+        if (! $request->headers->has('Authorization') && $request->query('id_jenis_kegiatan') === '1') {
+            $kegiatan = Kegiatan::query()
+                ->select(['id_kegiatan', 'id_jenis_kegiatan', 'judul_kegiatan', 'tahun_kegiatan'])
+                ->where('id_jenis_kegiatan', 1)
+                ->latest()
+                ->paginate(max(1, min(100, $request->integer('per_page', 10))))
+                ->appends(['id_jenis_kegiatan' => 1]);
+
+            return $this->respond(true, 200, 'Data kegiatan berhasil diambil.', $kegiatan);
+        }
+
+        return $pipeline->send($request)
+            ->through([JwtAuthenticate::class, RoleMiddleware::class.':ADMINISTRATOR,KAPRODI,DOSEN,ASESOR'])
+            ->then(fn (Request $request) => $this->index($request));
+    }
+
     public function index(Request $request): JsonResponse
     {
         $query = $this->filteredQuery($request)->with($this->relations);
