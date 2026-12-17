@@ -35,6 +35,11 @@ class Dosen extends Model
         'status_keaktifan' => 'Aktif',
     ];
 
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'user_id', 'id');
+    }
+
     public function jabatanAkademik(): BelongsTo
     {
         return $this->belongsTo(JabatanAkademik::class, 'id_jabatan', 'id_jabatan');
