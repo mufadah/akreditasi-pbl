@@ -24,10 +24,15 @@ class Dosen extends Model
         'nama_dosen',
         'email',
         'status_dosen',
+        'status_keaktifan',
         'sertifikasi',
         'jurusan',
         'prodi',
         'id_prodi',
+    ];
+
+    protected $attributes = [
+        'status_keaktifan' => 'Aktif',
     ];
 
     public function jabatanAkademik(): BelongsTo

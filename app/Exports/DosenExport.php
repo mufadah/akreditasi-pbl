@@ -29,7 +29,8 @@ class DosenExport implements FromQuery, ShouldAutoSize, WithHeadings, WithMappin
             'Jurusan',
             'Program Studi',
             'Serdos',
-            'Status',
+            'Status DTPS',
+            'Status Keaktifan',
         ];
     }
 
@@ -52,6 +53,7 @@ class DosenExport implements FromQuery, ShouldAutoSize, WithHeadings, WithMappin
             $row->prodi,
             $row->sertifikasi,
             $row->status_dosen,
+            $row->status_keaktifan,
         ];
     }
 }

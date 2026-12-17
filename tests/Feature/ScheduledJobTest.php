@@ -56,6 +56,24 @@ test('snapshot statistik terdaftar harian pukul 05:00 WIB sebelum early warning'
         ->and($event->withoutOverlapping)->toBeTrue();
 });
 
+test('scraping publikasi dan enrich DOI terdaftar harian pagi', function () {
+    $this->artisan('schedule:list')->assertExitCode(0);
+
+    $events = collect(app(Schedule::class)->events());
+
+    $sync = $events->first(fn ($event) => str_contains($event->command, 'pda:sync-publikasi --pages=50 --compact --no-browser --no-doi'));
+    $enrich = $events->first(fn ($event) => str_contains($event->command, 'luaran:enrich-doi --trust-source --ringkas'));
+
+    expect($sync)->not->toBeNull()
+        ->and($sync->expression)->toBe('0 2 * * *')
+        ->and($sync->timezone)->toBe('Asia/Jakarta')
+        ->and($sync->withoutOverlapping)->toBeTrue()
+        ->and($enrich)->not->toBeNull()
+        ->and($enrich->expression)->toBe('30 2 * * *')
+        ->and($enrich->timezone)->toBe('Asia/Jakarta')
+        ->and($enrich->withoutOverlapping)->toBeTrue();
+});
+
 test('perintah snapshot menyimpan ringkasan dashboard', function () {
     dosenJadwal();
 
